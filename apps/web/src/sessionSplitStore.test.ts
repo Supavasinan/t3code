@@ -51,6 +51,10 @@ describe("sessions side by side", () => {
     ]);
     expect(four.slots).toHaveLength(MAX_SESSIONS);
     expect(placeSession(four, thread("e"), { side: "right" })).toBe(four);
+    // Full, so a fifth can only take the place of one of them.
+    const swapped = placeSession(four, thread("e"), { side: "over", target: "3" });
+    expect(shown(swapped)).toEqual(["a", "b", "e", "d"]);
+    expect(swapped.layout).toBe(four.layout);
     // Closing evens out the row again.
     expect(rects(removeSession(removeSession(four, "3"), "4"))).toEqual(rects(pair));
     const { isAtEdge } = layOutPanes(four.layout);

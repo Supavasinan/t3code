@@ -541,6 +541,8 @@ export interface ChatComposerProps {
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
+  /** One line until it has focus, as on a phone but without its row of controls. */
+  oneLineAtRest: boolean;
   projectSelectionRequired: boolean;
 
   phase: SessionPhase;
@@ -773,6 +775,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadRuns,
     readPromptHistory,
     forceExpandedOnMobile,
+    oneLineAtRest,
     projectSelectionRequired,
     phase,
     canInterrupt,
@@ -1470,8 +1473,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
+  const collapsesAtRest = isMobileViewport || oneLineAtRest;
   const isComposerCollapsedMobile =
-    isMobileViewport &&
+    collapsesAtRest &&
     keys.length === 0 &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
@@ -3461,8 +3465,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
   // The collapsed mobile web composer keeps a second controls row inside the card.
-  const showInlineRestingControls = isComposerCollapsedMobile;
-  const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
+  const showInlineRestingControls = isComposerCollapsedMobile && !oneLineAtRest;
+  const composerControlsHidden =
+    isComposerCollapsedMobile && (oneLineAtRest || !restingControlsVisible);
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed = composerControlsHidden || hiddenThread || speechInput.freezesEditor;
   if (composerMenusClosed && isComposerModelPickerOpen) {
@@ -4558,7 +4563,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const handleInterruptPrimaryActionStable = useStableCallback(handleInterruptPrimaryAction);
   const scheduleComposerCollapseCheck = () => {
-    if (!isMobileViewport || mobileComposerExpandInFlightRef.current) {
+    if (!collapsesAtRest || mobileComposerExpandInFlightRef.current) {
       return;
     }
     if (composerBlurFrameRef.current !== null) {
@@ -4589,11 +4594,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   // Question dismissal unmounts focused controls without firing blur.
   const activePendingUserInputRequestId = activePendingUserInput?.requestId ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules the collapse check after a dismissed question unmounts focused controls without a blur
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules the collapse check after a dismissed question unmounts focused controls without a blur, or once focus that left earlier starts to matter
   useEffect(() => {
-    if (activePendingUserInputRequestId !== null) return;
+    if (activePendingUserInputRequestId !== null || !collapsesAtRest) return;
     scheduleComposerCollapseCheckStable();
-  }, [activePendingUserInputRequestId, scheduleComposerCollapseCheckStable]);
+  }, [activePendingUserInputRequestId, collapsesAtRest, scheduleComposerCollapseCheckStable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending blur and mobile expand animation frames when the composer unmounts
   useEffect(() => {
@@ -4629,7 +4634,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerRef,
     () => ({
       focusAtEnd: () => {
-        composerEditorRef.current?.focusAtEnd();
+        // One line has no editor to type in.
+        if (isComposerCollapsedMobile && oneLineAtRest) expandMobileComposerStable();
+        else composerEditorRef.current?.focusAtEnd();
       },
       focusAt: (cursor: number) => {
         composerEditorRef.current?.focusAt(cursor);
@@ -4983,6 +4990,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProviderModels,
       compactThreadContextStable,
       isComposerCollapsedMobile,
+      oneLineAtRest,
+      expandMobileComposerStable,
       routeComposerPasteStable,
     ],
   );
@@ -5195,7 +5204,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             )}
           >
             {showCollapsedMobilePromptRow ? (
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <div
+                className={cn(
+                  "flex items-center justify-between gap-2 px-3 py-2",
+                  oneLineAtRest && "py-1.5 pr-1.5 pl-2",
+                )}
+              >
+                {oneLineAtRest ? composerAttachButton : null}
                 <button
                   type="button"
                   data-chat-composer-transition-prompt="true"
@@ -5291,6 +5306,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               className={cn(
                 "relative px-4 pb-2",
                 "pt-3.5 sm:pt-4",
+                oneLineAtRest &&
+                  "transition-[opacity,translate] duration-200 ease-out motion-reduce:transition-none starting:translate-y-2 starting:opacity-0",
                 isComposerCollapsedMobile && "hidden",
               )}
             >
@@ -5575,7 +5592,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isPreparingWorktree={isPreparingWorktree}
                     hasSendableContent={hasMessageToSend || voiceInputActive}
                     canResume={showResumeAction}
-                    preserveComposerFocusOnPointerDown={isMobileViewport}
+                    preserveComposerFocusOnPointerDown={collapsesAtRest}
                     isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}
                     onResume={onResume}

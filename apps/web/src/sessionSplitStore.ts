@@ -33,11 +33,14 @@ export interface SessionSplit {
   readonly restored?: true;
 }
 
-export interface SessionPlace {
-  readonly side: PaneSide;
-  /** Absent for the edge of the whole split view. */
-  readonly target?: string;
-}
+export type SessionPlace =
+  | {
+      readonly side: PaneSide;
+      /** Absent for the edge of the whole split view. */
+      readonly target?: string;
+    }
+  /** Takes the place of a session, as one more does in a full split view. */
+  | { readonly side: "over"; readonly target: string };
 
 // shortcut: four sessions fill a laptop screen and each is a whole chat in memory, raise it for bigger ones.
 export const MAX_SESSIONS = 4;
@@ -76,6 +79,7 @@ export function placeSession(
   place: SessionPlace,
 ): SessionSplit {
   const { expanded: _expanded, ...rest } = split;
+  if (place.side === "over") return retarget(split, place.target, target);
   const open = slotOf(split, target);
   if (!open && split.slots.length >= MAX_SESSIONS) return split;
   const slot = open ?? {

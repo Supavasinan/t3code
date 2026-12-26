@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { Maximize2Icon, MinusIcon, XIcon } from "lucide-react";
-import { type CSSProperties, lazy, Suspense, useState } from "react";
+import { type CSSProperties, lazy, Suspense, use, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import {
@@ -61,7 +61,7 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { selectSideChatTabTitle, surfaceTitle } from "../RightPanelTabs";
+import { PanelTitleActionsContext, selectSideChatTabTitle, surfaceTitle } from "../RightPanelTabs";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
@@ -185,7 +185,8 @@ export function RightPanelSurfaceContent(props: SplitViewProps) {
     <div
       ref={measureWidth}
       className={cn("flex min-h-0 flex-1 flex-col", !free && "relative")}
-      style={free ? undefined : variables}
+      // The panel starts below the title bar, so its panes leave no room for one.
+      style={free ? undefined : ({ ...variables, "--pane-top": "0px" } as CSSProperties)}
       data-pane-wide={wide ? "" : undefined}
     >
       {panes.map((pane) => (
@@ -231,6 +232,8 @@ function Pane({
   const { threadRef } = props;
   const { sessions } = useThreadPreviewState(threadRef);
   const float = useFloatingSize();
+  const tabBar = use(PanelTitleActionsContext);
+  const [titleActions, setTitleActions] = useState<HTMLElement | null>(null);
   const threadTitle = useQuietThreadShellSelector(
     pane.kind === "thread" ? scopeThreadRef(props.environmentId, pane.threadId) : null,
     selectSideChatTabTitle,
@@ -259,6 +262,7 @@ function Pane({
     >
       {headed ? (
         <PaneHeader threadRef={threadRef} paneId={pane.id} title={title} focused={focused}>
+          <div ref={setTitleActions} className="flex shrink-0 items-center gap-1 empty:hidden" />
           {!props.canArrange ? null : corner ? (
             <Button
               aria-label={gt`Expand ${{ title }}`}
@@ -289,7 +293,9 @@ function Pane({
         </PaneHeader>
       ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <SurfacePane {...props} surface={pane} surfaces={split ? [pane] : props.surfaces} />
+        <PanelTitleActionsContext value={headed ? titleActions : tabBar}>
+          <SurfacePane {...props} surface={pane} surfaces={split ? [pane] : props.surfaces} />
+        </PanelTitleActionsContext>
       </div>
       {corner ? (
         <FloatingPaneResizer corner={corner} size={float.size} setSize={float.setSize} />

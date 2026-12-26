@@ -350,7 +350,7 @@ const nearestSide = (point: Point, { left, top, width, height }: PaneRect): Pane
   );
 };
 
-const contains = ({ left, top, width, height }: PaneRect, { x, y }: Point) =>
+export const contains = ({ left, top, width, height }: PaneRect, { x, y }: Point) =>
   x >= left && x <= left + width && y >= top && y <= top + height;
 
 const halfOf = ({ left, top, width, height }: PaneRect, side: PaneSide): PaneRect => {

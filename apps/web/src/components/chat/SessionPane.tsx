@@ -35,7 +35,14 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { trackDrag } from "./PaneControls";
-import { findPaneDrop, paneIdsOf, type PaneNode, paneRect, type PaneRect } from "./paneLayout";
+import {
+  contains,
+  findPaneDrop,
+  paneIdsOf,
+  type PaneNode,
+  paneRect,
+  type PaneRect,
+} from "./paneLayout";
 import {
   isThreadContextOver,
   readThreadContextDragGhost,
@@ -156,7 +163,8 @@ export function openSessionsAt(
     targets.reduce((placed: SessionSplit, target) => {
       const result = placeSession(placed, target, next);
       const slot = slotOf(result, target);
-      if (slot) next = { side: place.side, target: slot.id };
+      // Only the first takes another's place, or the next one would take it from the first.
+      if (slot) next = { side: place.side === "over" ? "right" : place.side, target: slot.id };
       return result;
     }, current),
   );
@@ -207,7 +215,12 @@ export function sessionDropAt(
       rectOf(pane),
     ]),
   );
-  const place = findPaneDrop(point, bounds, panes, slotOf(split, target)?.id ?? "");
+  const open = slotOf(split, target);
+  if (!open && split.slots.length >= MAX_SESSIONS) {
+    const over = [...panes].find(([, rect]) => contains(rect, point));
+    return over ? { place: { side: "over", target: over[0] }, rect: over[1] } : null;
+  }
+  const place = findPaneDrop(point, bounds, panes, open?.id ?? "");
   if (!place) return null;
   const placed = placeSession(split, target, place);
   const slot = slotOf(placed, target);
@@ -215,7 +228,7 @@ export function sessionDropAt(
   return rect ? { place, rect } : null;
 }
 
-export function SessionDropPreview({ rect }: { readonly rect: PaneRect }) {
+export function SessionDropPreview({ place, rect }: SessionDrop) {
   const { left, top, width, height } = rect;
   return createPortal(
     <div
@@ -226,7 +239,7 @@ export function SessionDropPreview({ rect }: { readonly rect: PaneRect }) {
     >
       <span className="absolute inset-0 rounded-lg bg-info/10" />
       <span className="relative rounded-full bg-info px-3 py-1.5 text-sm font-medium text-white shadow-lg">
-        <T>Split view</T>
+        {place.side === "over" ? <T>Replace</T> : <T>Split view</T>}
       </span>
     </div>,
     document.body,
@@ -253,7 +266,7 @@ export function SessionDropTarget({ area }: { readonly area: HTMLElement }) {
   useThreadContextDrop(areaRef, null, "sessions", open);
   if (!ghost || !dragged || !isThreadContextOver(area)) return null;
   const drop = sessionDropAt(area, ghost, toTarget(dragged));
-  return drop ? <SessionDropPreview rect={drop.rect} /> : null;
+  return drop ? <SessionDropPreview {...drop} /> : null;
 }
 
 /** A session's title in its title bar. With others beside it, a tab that moves and closes it. */
@@ -334,7 +347,7 @@ export function SessionTab({ children }: { readonly children: ReactNode }) {
           </SessionTabButton>
         </span>
       ) : null}
-      {drop ? <SessionDropPreview rect={drop.rect} /> : null}
+      {drop ? <SessionDropPreview {...drop} /> : null}
     </div>
   );
 }

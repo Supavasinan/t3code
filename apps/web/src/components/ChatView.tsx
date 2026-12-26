@@ -4364,7 +4364,8 @@ export default function ChatView(props: ChatViewProps) {
                 isServerThread={isServerThread}
                 activeThreadTitle={activeThread.title}
                 activeThreadLinkOrigin={
-                  activeThreadShell?.linkOrigin == null
+                  // A narrow session keeps the room for its title.
+                  activeThreadShell?.linkOrigin == null || session?.narrow
                     ? null
                     : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
                 }
@@ -4610,7 +4611,12 @@ export default function ChatView(props: ChatViewProps) {
                 <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                   <div
                     data-chat-composer-stack="true"
-                    className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
+                    className={cn(
+                      "group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)",
+                      // In a small session, lines passing under the message box read as clutter.
+                      session &&
+                        "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:-z-1 before:h-9 before:bg-background",
+                    )}
                   >
                     {isDraftHeroState ? (
                       <div className="absolute inset-x-0 bottom-full">
@@ -4705,6 +4711,11 @@ export default function ChatView(props: ChatViewProps) {
                                   activeThread={activeThread}
                                   activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                   readPromptHistory={readPromptHistoryStable}
+                                  oneLineAtRest={
+                                    !isDraftHeroState &&
+                                    session?.narrow === true &&
+                                    (stacked || embedded)
+                                  }
                                   forceExpandedOnMobile={
                                     forceExpandedMobileComposer && isDraftHeroState
                                   }

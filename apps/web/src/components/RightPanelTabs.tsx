@@ -64,6 +64,8 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  createContext,
+  use,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -125,6 +127,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import { SessionPaneContext } from "./chat/SessionPane";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -1303,8 +1306,14 @@ function RightPanelTab(
   );
 }
 
+/** Where the open tab puts its actions when the tab bar is also its title bar. */
+export const PanelTitleActionsContext = createContext<HTMLElement | null>(null);
+
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
+  const [titleActions, setTitleActions] = useState<HTMLElement | null>(null);
+  // Under a narrow session's chat there is height for one row only.
+  const oneRow = use(SessionPaneContext)?.narrow === true && props.paneIds === undefined;
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
@@ -1790,6 +1799,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
           props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          oneRow && "h-10 min-h-10 border-b border-border/60",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -2011,6 +2021,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
+        {oneRow ? (
+          <div ref={setTitleActions} className="flex shrink-0 items-center gap-1 empty:hidden" />
+        ) : null}
         {props.panelGrip}
         {props.onSetPanes && props.activeSurfaceId !== null ? (
           <SharedTooltipTrigger
@@ -2080,7 +2093,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
-          props.children
+          <PanelTitleActionsContext value={titleActions}>{props.children}</PanelTitleActionsContext>
         )}
       </div>
     </PreviewPanelShell>

@@ -8,6 +8,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
+import { SessionPaneContext } from "./chat/SessionPane";
+import { SubagentPaneHeader } from "./chat/SideThreadPane";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
@@ -341,4 +343,29 @@ it("splits the panel from its button and from a tab's menu", async () => {
   await expect.element(splitButton).toBeDisabled();
   await screen.rerender(panel(DIFF_SURFACE));
   await expect.element(splitButton).not.toBeInTheDocument();
+});
+
+it("puts the open tab's title row into the tab bar of a narrow session", async () => {
+  const onOpenInMainView = vi.fn();
+  const view = (narrow: boolean, overrides?: Partial<RightPanelTabsProps>) => (
+    <SessionPaneContext value={{ id: "1", focused: true, expanded: false, narrow }}>
+      {panel(DIFF_SURFACE, undefined, {
+        children: <SubagentPaneHeader title="Review" onOpenInMainView={onOpenInMainView} />,
+        ...overrides,
+      })}
+    </SessionPaneContext>
+  );
+  await using screen = await render(view(true));
+  const open = screen.getByRole("button", { name: "Open in main view" });
+  await userEvent.click(open);
+  expect(onOpenInMainView).toHaveBeenCalledOnce();
+  expect(open.element().closest("[data-right-panel-tabbar]")).not.toBeNull();
+  await expect.element(screen.getByRole("heading", { name: "Review" })).not.toBeInTheDocument();
+
+  // Two tabs together have a title row each, and a wide session has room for one.
+  for (const other of [view(true, { paneIds: ["diff", "browser:tab-1"] }), view(false)]) {
+    await screen.rerender(other);
+    await expect.element(screen.getByRole("heading", { name: "Review" })).toBeVisible();
+    expect(open.element().closest("[data-right-panel-tabbar]")).toBeNull();
+  }
 });

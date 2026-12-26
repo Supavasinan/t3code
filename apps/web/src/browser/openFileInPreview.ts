@@ -12,7 +12,13 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
+import {
+  isPreviewAvailableFor,
+  previewRuntimeFor,
+  rendersServerTabNatively,
+} from "~/browser/previewRuntime";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import { previewBridge } from "~/components/preview/previewBridge";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
@@ -21,13 +27,18 @@ import {
   updatePreviewServerSnapshot,
 } from "~/previewStateStore";
 import {
+  openPanelInPlace,
   rightPanelHostRef,
   selectSelectedRightPanelSurface,
   startPanelOpen,
   useRightPanelStore,
 } from "~/rightPanelStore";
 
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+
 import { resolveBrowserDefaults } from "./browserDefaults";
+import { claudeArtifactId } from "./browserLinkTarget";
 import { getMessages, msg } from "gt-react";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
@@ -58,18 +69,59 @@ export type OpenPreviewMutation<E = unknown> = (input: {
   readonly input: PreviewOpenInput;
 }) => Promise<AtomCommandResult<PreviewSessionSnapshot, E>>;
 
+/** The tab that already shows this link's artifact, moved to the link's page of it unless `stay`. */
+async function findOpenArtifactTab(threadRef: ScopedThreadRef, url: string, stay: boolean) {
+  const artifactId = claudeArtifactId(url);
+  if (artifactId === null || !previewBridge) return null;
+  const { sessions, closingTabIds, serverEpoch } = readThreadPreviewState(threadRef);
+  for (const session of Object.values(sessions)) {
+    const { navStatus, tabId } = session;
+    if (navStatus._tag === "Idle" || claudeArtifactId(navStatus.url) !== artifactId) continue;
+    if (closingTabIds.has(tabId)) continue;
+    const hostedHere =
+      session.runtime !== "server" ||
+      rendersServerTabNatively(
+        threadRef.environmentId,
+        appAtomRegistry.get(primaryEnvironmentIdAtom),
+        session,
+      );
+    if (!hostedHere) continue;
+    if (stay || navStatus.url === url) return tabId;
+    const moved = await previewBridge
+      .navigate(previewRuntimeTabId(threadRef, serverEpoch, tabId), url)
+      .then(
+        () => true,
+        () => false,
+      );
+    if (moved) return tabId;
+  }
+  return null;
+}
+
 export async function openUrlInPreview<E>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly url: string;
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
+  /** Nobody clicked: leaves the user on their page, and an artifact already open where they left it. */
+  readonly automatic?: boolean;
   /** From `startPanelOpen`, when the open began before this call. */
   readonly openPanel?: ReturnType<typeof startPanelOpen>;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
-  const openPanel = input.openPanel ?? startPanelOpen();
+  const automatic = input.automatic === true;
+  const openPanel = automatic ? openPanelInPlace : (input.openPanel ?? startPanelOpen());
+  const isArtifact = claudeArtifactId(input.url) !== null;
+  if (isArtifact && !input.background) {
+    const openTabId = await findOpenArtifactTab(threadRef, input.url, automatic);
+    if (openTabId !== null) {
+      setActivePreviewTab(threadRef, openTabId);
+      openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, openTabId, true));
+      return AsyncResult.success(undefined);
+    }
+  }
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );
@@ -110,7 +162,9 @@ export async function openUrlInPreview<E>(input: {
       return;
     }
     applyPreviewServerSnapshot(threadRef, snapshot);
-    openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId));
+    openPanel(() =>
+      useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId, isArtifact),
+    );
   });
 }
 

@@ -242,7 +242,8 @@ export function WorkspaceTitlebarControls(props: {
     previous.current = { rightPanelOpen, maximized };
     if (!wasOpen || rightPanelOpen || wasMaximized) return;
     const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
-    const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
+    const session = toggle?.closest("[data-session-pane]") ?? toggle?.ownerDocument;
+    const panel = session?.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
     if (!toggle || !panel || !timing) return;
     // The header's toggle was just removed, so slide this one in from where it sat.
@@ -261,6 +262,7 @@ export function WorkspaceTitlebarControls(props: {
       ref={controlsRef}
       className={cn(
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        "in-data-session-rest:invisible",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls

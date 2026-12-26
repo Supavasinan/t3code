@@ -299,3 +299,46 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
   expect(onMoveSurfaces).not.toHaveBeenCalled();
   expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
 });
+
+it("splits the panel from its button and from a tab's menu", async () => {
+  showContextMenu.mockReset();
+  const onSetPanes = vi.fn();
+  await using screen = await render(
+    panel(DIFF_SURFACE, [BROWSER_SURFACE, DIFF_SURFACE], { onSetPanes }),
+  );
+  const splitButton = screen.getByRole("button", { name: "Split view" });
+  await userEvent.click(splitButton);
+  expect(onSetPanes).toHaveBeenLastCalledWith(["diff", "browser:tab-1"]);
+
+  const chooseFromBrowserTab = async (action: string) => {
+    showContextMenu.mockResolvedValueOnce(action);
+    await act(async () => {
+      screen
+        .getByRole("button", { name: "Browser", exact: true })
+        .element()
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    return showContextMenu.mock.lastCall![0] as Array<{ id: string }>;
+  };
+  expect(await chooseFromBrowserTab("show-beside")).toContainEqual({
+    id: "show-beside",
+    label: "Show beside",
+    disabled: false,
+  });
+  await vi.waitFor(() => expect(onSetPanes).toHaveBeenCalledTimes(2));
+  expect(onSetPanes).toHaveBeenLastCalledWith(["diff", "browser:tab-1"]);
+
+  const paneIds = ["diff", "browser:tab-1"];
+  await screen.rerender(
+    panel(DIFF_SURFACE, [BROWSER_SURFACE, DIFF_SURFACE], { onSetPanes, paneIds }),
+  );
+  await chooseFromBrowserTab("leave-split");
+  await vi.waitFor(() => expect(onSetPanes).toHaveBeenLastCalledWith(["diff"]));
+  await userEvent.click(splitButton);
+  expect(onSetPanes).toHaveBeenLastCalledWith([]);
+
+  await screen.rerender(panel(DIFF_SURFACE, [DIFF_SURFACE], { onSetPanes }));
+  await expect.element(splitButton).toBeDisabled();
+  await screen.rerender(panel(DIFF_SURFACE));
+  await expect.element(splitButton).not.toBeInTheDocument();
+});

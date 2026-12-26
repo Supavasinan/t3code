@@ -7,6 +7,8 @@ export interface ResizeBounds {
 }
 
 interface ResizeSession {
+  /** `y` drags a horizontal divider, so every width here is a height. */
+  axis?: "x" | "y";
   width: number;
   edge: "left" | "right";
   /** The first `resize` argument is clamped; the second retains pointer intent. */
@@ -33,6 +35,9 @@ interface ActiveDrag<T extends HTMLElement> {
   frame: number | null;
   onBlur: () => void;
 }
+
+const positionOf = ({ axis }: ResizeSession, event: PointerEvent) =>
+  axis === "y" ? event.clientY : event.clientX;
 
 function createResizeDrag<T extends HTMLElement>() {
   let drag: ActiveDrag<T> | null = null;
@@ -71,7 +76,7 @@ function createResizeDrag<T extends HTMLElement>() {
     const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
-    if (usePosition) active.pendingX = event.clientX;
+    if (usePosition) active.pendingX = positionOf(active.session, event);
     finish(usePosition || !active.session.cancelOnInterrupt);
   };
 
@@ -103,22 +108,22 @@ function createResizeDrag<T extends HTMLElement>() {
         target: event.currentTarget,
         pointerId: event.pointerId,
         pointerType: event.pointerType,
-        startX: event.clientX,
-        pendingX: event.clientX,
+        startX: positionOf(session, event),
+        pendingX: positionOf(session, event),
         width: session.width,
         moved: false,
         frame: null,
         onBlur,
       };
-      doc.body.style.cursor = "col-resize";
+      doc.body.style.cursor = session.axis === "y" ? "row-resize" : "col-resize";
       doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;
       if (!active || !isPressMove(active, event)) return;
       event.preventDefault();
-      active.pendingX = event.clientX;
-      if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
+      active.pendingX = positionOf(active.session, event);
+      if (Math.abs(active.pendingX - active.startX) > 2) active.moved = true;
       if (active.frame !== null) return;
       active.frame = requestAnimationFrame(() => {
         active.frame = null;

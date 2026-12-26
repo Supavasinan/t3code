@@ -10,7 +10,8 @@ import {
   takeThumbButtonNavigation,
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
-import { useThreadPreviewState } from "~/previewStateStore";
+import { setActivePreviewTab, useThreadPreviewState } from "~/previewStateStore";
+import { focusRightPanelPane } from "~/rightPanelStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
@@ -434,6 +435,11 @@ export function HostedBrowserWebview(props: {
       className="fixed overflow-hidden bg-muted/35"
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
+      // The page is outside its panel, so its split view pane cannot see focus enter it.
+      onFocusCapture={() => {
+        if (focusRightPanelPane(threadRef, `browser:${tabId}`))
+          setActivePreviewTab(threadRef, tabId);
+      }}
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
       data-preview-rendering={renderingActive ? "active" : "suspended"}

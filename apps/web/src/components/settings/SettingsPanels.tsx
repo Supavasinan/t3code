@@ -13,6 +13,7 @@ import {
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { TOOL_CALL_VISIBILITY_LABELS } from "../chat/toolCallVisibilityLabels";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -1662,13 +1663,6 @@ export function ChatSettingsPanel() {
     </SettingsPageContainer>
   );
 }
-
-const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string | Msg> = {
-  showAll: msg("Show all"),
-  hideSuccessful: msg("Hide successful"),
-  hideAll: msg("Hide all"),
-  zen: msg({ context: "tool call visibility" })`Zen`,
-};
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 

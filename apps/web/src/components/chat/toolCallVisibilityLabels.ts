@@ -1,0 +1,9 @@
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { msg, type Msg } from "gt-react";
+
+export const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string | Msg> = {
+  showAll: msg("Show all"),
+  hideSuccessful: msg("Hide successful"),
+  hideAll: msg("Hide all"),
+  zen: msg({ context: "tool call visibility" })`Zen`,
+};

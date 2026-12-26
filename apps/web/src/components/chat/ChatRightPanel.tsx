@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { CSSProperties } from "react";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
@@ -17,6 +18,8 @@ type ChatRightPanelProps = Omit<
 > & {
   readonly threadRef: ScopedThreadRef;
   readonly sheet: boolean;
+  /** Where the panel goes under the chat of a session too narrow for both side by side. */
+  readonly below: CSSProperties | undefined;
   readonly maximized: boolean;
   readonly workspaceLayoutElement: HTMLElement | null;
   readonly widthStorageKey: string | undefined;
@@ -33,6 +36,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   const {
     threadRef,
     sheet,
+    below,
     workspaceLayoutElement,
     widthStorageKey,
     sheetAnimationDurationMs,
@@ -61,21 +65,34 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       />
     );
   }
+  const panel = (
+    <RightPanelTabs
+      {...tabs}
+      mode="sheet"
+      inlineSize={inlineSize}
+      layoutControls={layoutControls}
+      previewSessions={previewState.sessions}
+      desktopByTabId={previewState.desktopByTabId}
+      previewRuntimeTabId={resolvePreviewRuntimeTabId}
+    />
+  );
+  if (below) {
+    return (
+      <div
+        className="absolute flex min-h-0 min-w-0 flex-col overflow-hidden [[data-panel-animations=true]_&]:transition-[opacity,translate] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out [[data-panel-animations=true]_&]:starting:translate-y-8 [[data-panel-animations=true]_&]:starting:opacity-0"
+        style={below}
+      >
+        {panel}
+      </div>
+    );
+  }
   return (
     <RightPanelSheet
       animationDurationMs={sheetAnimationDurationMs}
       open={tabs.open === true}
       onClose={onCloseSheet}
     >
-      <RightPanelTabs
-        {...tabs}
-        mode="sheet"
-        inlineSize={inlineSize}
-        layoutControls={layoutControls}
-        previewSessions={previewState.sessions}
-        desktopByTabId={previewState.desktopByTabId}
-        previewRuntimeTabId={resolvePreviewRuntimeTabId}
-      />
+      {panel}
     </RightPanelSheet>
   );
 }

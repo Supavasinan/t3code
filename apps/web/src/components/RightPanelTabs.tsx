@@ -46,6 +46,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Columns2Icon,
   FileDiff,
   Files,
   Globe2,
@@ -74,7 +75,11 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  isPreviewFileSurface,
+  MAX_RIGHT_PANEL_PANES,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -155,6 +160,12 @@ export interface RightPanelTabsProps {
   /** Maps server-local session ids to desktop runtime ids; session ids cannot address desktop operations. */
   previewRuntimeTabId?: ((tabId: string) => string) | undefined;
   terminalLabelsById: ReadonlyMap<string, string>;
+  /** The tabs shown together, when the panel is split. */
+  paneIds?: readonly string[] | undefined;
+  /** Absent where the panel cannot split. */
+  onSetPanes?: (surfaceIds: readonly string[]) => void;
+  /** Moves the panel, where its one tab has no pane header to drag. */
+  panelGrip?: ReactNode;
   onActivate: (surface: RightPanelSurface) => void;
   onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
@@ -256,6 +267,8 @@ const SURFACE_UNAVAILABLE_HINTS = {
 type TabContextMenuAction =
   | "open-in-main-view"
   | "keep-open"
+  | "show-beside"
+  | "leave-split"
   | "rename"
   | "copy-path"
   | "duplicate"
@@ -557,7 +570,7 @@ function RightPanelEmptyState(props: {
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >
@@ -654,7 +667,7 @@ function RightPanelEmptyState(props: {
   );
 }
 
-function surfaceTitle(
+export function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
@@ -837,7 +850,7 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
   shell !== null && shell.lineage.sideChat !== true;
-const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+export const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null
     ? null
     : shell.lineage.sideChat === true
@@ -1509,6 +1522,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     action.onClick();
   };
 
+  const shownIds = props.paneIds ?? (props.activeSurfaceId === null ? [] : [props.activeSurfaceId]);
+  const toggleSplit = () => {
+    if (props.paneIds) {
+      props.onSetPanes?.([]);
+      return;
+    }
+    const index = props.surfaces.findIndex((surface) => surface.id === props.activeSurfaceId);
+    const beside = props.surfaces[index + 1] ?? props.surfaces[index - 1];
+    if (beside) props.onSetPanes?.([...shownIds, beside.id]);
+  };
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1525,6 +1548,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
+    }
+    if (props.onSetPanes && props.surfaces.length > 1) {
+      items.push(
+        props.paneIds?.includes(surface.id)
+          ? { id: "leave-split", label: gt`Remove from split view` }
+          : {
+              id: "show-beside",
+              label: gt`Show beside`,
+              disabled: shownIds.includes(surface.id) || shownIds.length >= MAX_RIGHT_PANEL_PANES,
+            },
+      );
     }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
@@ -1587,6 +1621,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (isPreviewFileSurface(surface)) {
           props.onKeepFile?.(surface.relativePath);
         }
+        break;
+      case "show-beside":
+        props.onSetPanes?.([...shownIds, surface.id]);
+        break;
+      case "leave-split":
+        props.onSetPanes?.(shownIds.filter((id) => id !== surface.id));
         break;
       case "rename":
         setRenamingDevice(surface.id);
@@ -1971,6 +2011,33 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
+        {props.panelGrip}
+        {props.onSetPanes && props.activeSurfaceId !== null ? (
+          <SharedTooltipTrigger
+            render={
+              <span className="inline-flex shrink-0 [-webkit-app-region:no-drag]">
+                <Button
+                  aria-label={gt`Split view`}
+                  aria-pressed={props.paneIds !== undefined}
+                  disabled={props.surfaces.length < 2}
+                  onClick={toggleSplit}
+                  size="icon-xs"
+                  variant={props.paneIds ? "secondary" : "ghost-muted"}
+                >
+                  <Columns2Icon className="size-3.5" />
+                </Button>
+              </span>
+            }
+            label={
+              props.surfaces.length < 2
+                ? gt`Open a second tab to split the panel`
+                : props.paneIds
+                  ? gt`Show one tab`
+                  : gt`Show two tabs together`
+            }
+            side="bottom"
+          />
+        ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -1983,7 +2050,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ) : null}
       </div>
       {/* Positioned for the document panels kept behind the selected tab. */}
-      <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className="relative flex min-h-0 flex-1 flex-col in-data-[pane-workspace=free]:static"
+        data-right-panel-surface-content
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}

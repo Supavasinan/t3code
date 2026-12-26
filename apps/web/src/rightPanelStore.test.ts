@@ -526,6 +526,19 @@ describe("rightPanelStore", () => {
     expect(panel.activeSurfaceId).toBe("thread:child");
   });
 
+  it("opens a page beside what the panel shows, or alone in a closed panel", () => {
+    const store = useRightPanelStore.getState();
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openBrowser(refA, "one", true);
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "browser:one" });
+    expect(panel().paneIds).toBeUndefined();
+    store.openBrowser(refA, "two", true);
+    expect(panel().paneIds).toEqual(["browser:one", "browser:two"]);
+    store.openBrowser(refA, "one", true);
+    expect(panel().paneIds).toEqual(["browser:two", "browser:one"]);
+  });
+
   // regression: #56014 a starting subagent switched an active side chat to the Subagents tab
   it("keeps an active side chat in front when subagents are offered proactively", () => {
     const store = useRightPanelStore.getState();
@@ -1154,5 +1167,109 @@ describe("rightPanelStore", () => {
       "diff",
       "file:src/next.ts",
     ]);
+  });
+
+  it("keeps a split view's panes true to the open tabs", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const split = () => [state().paneIds, state().activeSurfaceId];
+    for (const path of ["a", "b", "c"]) store.openFile(refA, path);
+    store.setPanes(refA, ["file:a", "file:c"]);
+    expect(split()).toEqual([["file:a", "file:c"], "file:c"]);
+
+    // Another tab takes the selected pane's place; a pane only takes focus.
+    store.activateSurface(refA, "file:b");
+    expect(split()).toEqual([["file:a", "file:b"], "file:b"]);
+    store.activateSurface(refA, "file:a");
+    expect(split()).toEqual([["file:a", "file:b"], "file:a"]);
+
+    await reloadRightPanelStore();
+    expect(split()).toEqual([["file:a", "file:b"], "file:a"]);
+
+    // A page opened beside them adds a pane, and closing it leaves the panes that were there.
+    store.openBrowser(refA, "tab", true);
+    expect(split()).toEqual([["file:a", "file:b", "browser:tab"], "browser:tab"]);
+    store.closeSurface(refA, "browser:tab");
+    expect(split()).toEqual([["file:a", "file:b"], "file:a"]);
+
+    // The other pane stays, not the closed tab's neighbor.
+    store.activateSurface(refA, "file:b");
+    store.closeSurface(refA, "file:b");
+    expect(split()).toEqual([undefined, "file:a"]);
+    expect(state().surfaces.map(({ id }) => id)).toEqual(["file:a", "file:c"]);
+  });
+
+  it("opens beside only what an open panel shows, and ends a split without closing tabs", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openFile(refA, "a");
+    store.close(refA);
+    store.openBrowser(refA, "tab", true);
+    expect(state().paneIds).toBeUndefined();
+
+    store.openFile(refA, "a");
+    store.openBrowser(refA, "tab", true);
+    expect(state().paneIds).toEqual(["file:a", "browser:tab"]);
+    store.setPanes(refA, []);
+    expect(state()).toMatchObject({ isOpen: true, activeSurfaceId: "browser:tab" });
+    expect(state().paneIds).toBeUndefined();
+    expect(state().surfaces).toHaveLength(2);
+  });
+
+  it("keeps a free layout and minimized panes through tab changes and a reload", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const placed = () => {
+      const { paneIds, layout, floating } = state();
+      return { paneIds, layout, floating };
+    };
+    const under = { axis: "column", ratio: 0.7, first: "chat" } as const;
+    for (const path of ["a", "b"]) store.openFile(refA, path);
+    store.setPaneLayout(refA, { ...under, second: "file:b" });
+    // The selected tab changes, not where the panel is.
+    store.activateSurface(refA, "file:a");
+    expect(placed()).toEqual({ layout: { ...under, second: "file:a" } });
+
+    // A minimized pane stays while other tabs open and close in the panel.
+    store.setPaneLayout(refA, "chat", { "file:a": "bottom-right" });
+    store.activateSurface(refA, "file:b");
+    const beside = { axis: "row", ratio: 0.5, first: "chat", second: "file:b" };
+    const minimized = {
+      paneIds: ["file:a", "file:b"],
+      layout: beside,
+      floating: { "file:a": "bottom-right" },
+    };
+    expect(placed()).toEqual(minimized);
+    store.openFile(refA, "c");
+    store.closeSurface(refA, "file:c");
+    expect(state().floating).toEqual(minimized.floating);
+    await reloadRightPanelStore();
+    expect(state().floating).toEqual(minimized.floating);
+
+    // Nothing is out of place any more, so the panel is the standard one.
+    store.closeSurface(refA, "file:a");
+    expect(placed()).toEqual({});
+  });
+
+  it("drops whole sessions an earlier build kept as tabs, but no side chats", () => {
+    const tab = (threadId: string) => ({ id: `thread:${threadId}`, kind: "thread", threadId });
+    const { byThreadKey } = migratePersistedRightPanelState({
+      byThreadKey: {
+        thread: {
+          isOpen: true,
+          activeSurfaceId: "thread:session",
+          paneIds: ["thread:side", "thread:session"],
+          surfaces: [tab("side"), { ...tab("session"), session: true }],
+        },
+      },
+    });
+    expect(byThreadKey.thread).toMatchObject({
+      surfaces: [tab("side")],
+      activeSurfaceId: "thread:side",
+    });
+    expect(byThreadKey.thread?.paneIds).toBeUndefined();
   });
 });

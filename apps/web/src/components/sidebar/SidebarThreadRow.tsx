@@ -852,6 +852,8 @@ export function ThreadTopStatusLabel(props: {
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  /** Leaves the name to the icon while a duration follows it. */
+  compact?: boolean;
 }) {
   const { topStatus, status, thread } = props;
   const durationStart =
@@ -866,7 +868,7 @@ export function ThreadTopStatusLabel(props: {
       {/* Not a live region: a collapsed sidebar is inert, so
           BackgroundThreadAnnouncer and the open thread's
           timeline speak status changes instead. */}
-      {topStatus.label}
+      {props.compact && durationStart !== null ? null : topStatus.label}
       {durationStart !== null ? (
         <span aria-hidden>
           <WorkingDuration environmentId={thread.environmentId} startedAt={durationStart} />
@@ -2064,15 +2066,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ) : (inFolder || isWokeStatus) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 text-xs font-medium",
-                        topStatus.className,
-                      )}
-                    >
-                      <TopStatusIcon icon={topStatus.icon} />
-                      {outline ? null : topStatus.label}
-                    </span>
+                    outline ? (
+                      <span className={cn("inline-flex items-center text-xs", topStatus.className)}>
+                        <TopStatusIcon icon={topStatus.icon} />
+                      </span>
+                    ) : (
+                      <span className="text-xs">
+                        <ThreadTopStatusLabel
+                          topStatus={topStatus}
+                          status={status}
+                          thread={thread}
+                          compact
+                        />
+                      </span>
+                    )
                   ) : outline ? null : (
                     <span className="text-xs">
                       <RelativeTimeLabel

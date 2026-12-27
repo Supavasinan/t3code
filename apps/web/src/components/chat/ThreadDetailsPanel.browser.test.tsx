@@ -332,6 +332,7 @@ function Panel({
   offersWorkspaceModes = false,
   forceNewWorktree = false,
   onMachines = false,
+  machineLabel = "This Mac",
   withScripts = false,
 }: {
   fixture: ReturnType<typeof setup>;
@@ -343,6 +344,7 @@ function Panel({
   offersWorkspaceModes?: boolean;
   forceNewWorktree?: boolean;
   onMachines?: boolean;
+  machineLabel?: string;
   withScripts?: boolean;
 }) {
   const noop = () => {};
@@ -390,7 +392,9 @@ function Panel({
           offersWorkspaceModes={offersWorkspaceModes}
           forceNewWorktree={forceNewWorktree}
           envLocked={draftEnvMode === undefined}
-          availableEnvironments={onMachines ? machines : []}
+          availableEnvironments={
+            onMachines ? [{ ...machines[0]!, label: machineLabel }, machines[1]!] : []
+          }
           {...(onMachines ? { onEnvironmentChange: noop } : {})}
           onEnvModeChange={noop}
           envMode={draftEnvMode ?? "local"}
@@ -527,6 +531,52 @@ it("keeps the message and left-out files of a commit that fails after you left t
   await expect.element(message).not.toBeInTheDocument();
   await openCommitDialog();
   await expect.element(message).toHaveValue("");
+});
+
+it("gives a long machine name its own line and pairs rows that fit", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    hasServerThread: false,
+  });
+  const panel = (machineLabel: string, envMode: "local" | "worktree" | null) => (
+    <Panel
+      fixture={fixture}
+      draftId={DraftId.make("draft")}
+      draftEnvMode={envMode ?? "local"}
+      offersWorkspaceModes={envMode !== null}
+      onMachines
+      machineLabel={machineLabel}
+      withScripts
+    />
+  );
+  const box = (name: string | RegExp) =>
+    page.getByRole("button", { name }).element().getBoundingClientRect();
+  const cut = (text: string) => {
+    const label = page.getByText(text, { exact: true }).element().closest(".truncate")!;
+    return label.scrollWidth > label.clientWidth;
+  };
+
+  // Without a repository the machine's row also holds the folder icon.
+  await using screen = await render(panel("development-box", null));
+  await expect.element(page.getByText("development-box")).toBeVisible();
+  expect(cut("development-box")).toBe(false);
+  expect(box("Add project script").top).toBeGreaterThanOrEqual(
+    box("Run context: development-box").bottom,
+  );
+
+  await screen.rerender(panel("Server", "worktree"));
+  await expect.element(page.getByText("Worktree", { exact: true })).toBeVisible();
+  expect(cut("Worktree")).toBe(false);
+  expect(box("Run context: New worktree").top).toBe(box("Run context: Server").top);
+  expect(box("Run context: New worktree").width).toBeCloseTo(box("Run context: Server").width, 0);
+
+  // A name wider than the card is cut at the card's edge.
+  const wide = "a-machine-name-that-is-far-wider-than-the-whole-card";
+  await screen.rerender(panel(wide, null));
+  await expect.element(page.getByText(wide)).toBeVisible();
+  expect(cut(wide)).toBe(true);
+  expect(box(/a-machine-name/).width).toBeCloseTo(box("Add project script").width, 0);
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {

@@ -40,7 +40,7 @@ const readServerDocumentVisible = () => true;
 export const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
 
-function DiskTooltip({
+export function DiskTooltip({
   storage,
   diskPressure,
   pressureFreeBytes,

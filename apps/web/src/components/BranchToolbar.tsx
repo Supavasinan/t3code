@@ -362,8 +362,13 @@ const RunContextSelector = memo(function RunContextSelector({
           <span dir={textDirection(machineLabel)}>{machineLabel}</span>
         ) : mode === "toolbar" ? (
           (autoEnvironmentLabel ?? workspaceLabel)
-        ) : (
+        ) : activeWorktreePath ? (
           workspaceLabel
+        ) : effectiveEnvMode === "worktree" ? (
+          // Half a card line. The menu and the button's name say the rest.
+          gt({ context: "checkout in a new git worktree" })`Worktree`
+        ) : (
+          gt({ context: "checkout of the project itself, not a worktree" })`Local`
         )}
       </ComposerContextLabel>
       {mode === "machine" && !offersWorkspaceModes ? workspaceIcon : null}

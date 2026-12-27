@@ -1,5 +1,11 @@
+import { mergeProps } from "@base-ui/react/merge-props";
+import { useRender } from "@base-ui/react/use-render";
 import { useAtomValue } from "@effect/atom-react";
-import { percentOf, summarizeHostStorage } from "@t3tools/client-runtime/host-storage";
+import {
+  type HostStorageSummary,
+  percentOf,
+  summarizeHostStorage,
+} from "@t3tools/client-runtime/host-storage";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -11,14 +17,13 @@ import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
-import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { useThreadStructureValue } from "../../state/entities";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -27,7 +32,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AutoCompactField } from "./AutoCompactField";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { toneOf, useMachineLoad } from "./ThreadDetailsMachineLoad";
+import { DiskTooltip, toneOf, useMachineLoad } from "./ThreadDetailsMachineLoad";
 import {
   limitReading,
   openUsageLimits,
@@ -41,7 +46,7 @@ import { estimateThreadCost, selectThreadTokens } from "./threadCost";
 const NO_SUMMARY_ATOM = Atom.make(AsyncResult.initial<UsageSummary, never>());
 const NO_HISTORY_ATOM = Atom.make(null);
 const HISTORY_MS = 10 * 60_000;
-const RING_COLORS = ["text-primary", "text-update", "text-success"] as const;
+const RING_COLORS = ["text-primary", "text-update", "text-success", "text-primary"] as const;
 
 const toneText = (tone: UsageTone) =>
   tone === "error"
@@ -121,7 +126,18 @@ export function ThreadDetailsDashboard({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const load = useMachineLoad(environmentId);
   const storage = load && summarizeHostStorage(load.snapshot);
-  const rings = limits.slice(0, fill === null ? 3 : 2);
+  const ringLimits = limits.slice(0, fill === null ? 3 : 2);
+  const limitKey = ({ window }: (typeof limits)[number]) => `${window.kind}:${window.id}`;
+  const arcs: ReadonlyArray<Arc> = [
+    ...(fill === null
+      ? []
+      : [{ percent: fill.percent, tone: fill.tone, linePercent: fill.linePercent }]),
+    ...ringLimits.map((limit) => ({
+      percent: limit.displayed,
+      tone: limit.tone,
+      linePercent: null,
+    })),
+  ].map((arc, index) => ({ ...arc, color: RING_COLORS[index + (fill === null ? 1 : 0)]! }));
   if (!context && !load && limits.length === 0 && notice === null) return null;
 
   return (
@@ -131,93 +147,108 @@ export function ThreadDetailsDashboard({
       showHeading={false}
     >
       <div className="flex flex-col gap-2.5 px-2.5 py-1 text-xs" data-thread-dashboard>
-        {fill !== null || rings.length > 0 ? (
-          <div className="flex justify-around">
-            {fill !== null && context ? (
-              <Ring
-                label={gt({ context: "context window row label" })`Context`}
-                percent={fill.percent}
-                tone={fill.tone}
-                color={RING_COLORS[0]}
-                linePercent={fill.linePercent}
-                caption={fill.compactsAt === null ? gt`left` : gt`compacts in`}
-                captionValue={tokens(fill.left)}
-                detail={
-                  fill.compactsAt === null
-                    ? gt`${{ percent: fill.percent }}% used`
-                    : gt`${{ percent: fill.percent }}% used. Compacts in ${{ tokens: tokens(fill.left) }} tokens`
-                }
-                popover={
-                  <div className="flex flex-col gap-2.5 text-xs">
-                    <dl className="flex flex-col gap-1.5">
-                      <Row label={gt`Used`} value={tokens(context.usedTokens)} />
-                      {fill.compactsAt === null ? null : (
-                        <Row label={gt`Compacts at`} value={tokens(fill.compactsAt)} />
-                      )}
-                      {context.maxTokens ? (
-                        <Row label={gt`Model limit`} value={tokens(context.maxTokens)} />
-                      ) : null}
-                    </dl>
-                    {provider ? (
-                      <AutoCompactField
-                        environmentId={environmentId}
-                        provider={provider}
-                        providers={providers}
+        {arcs.length > 0 ? (
+          <div className="flex items-center gap-2.5">
+            <Rings arcs={arcs} />
+            <div className="-me-1 min-w-0 flex-1">
+              {fill !== null && context ? (
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <LegendRow
+                        arc={arcs[0]!}
+                        label={gt({ context: "context window row label" })`Context`}
+                        value={
+                          fill.compactsAt === null
+                            ? tokens(fill.left)
+                            : gt({
+                                context: "tokens left before the context window is compacted",
+                              })`${{ tokens: tokens(fill.left) }} left`
+                        }
+                        detail={
+                          fill.compactsAt === null
+                            ? gt`${{ percent: fill.percent }}% used`
+                            : gt`${{ percent: fill.percent }}% used. Compacts in ${{ tokens: tokens(fill.left) }} tokens`
+                        }
                       />
-                    ) : null}
-                  </div>
-                }
-              />
-            ) : null}
-            {rings.map((limit, index) => {
-              const reset = resetIn(limit);
-              return (
-                <Ring
-                  key={`${limit.window.kind}:${limit.window.id}`}
-                  label={limitLabel(limit)}
-                  percent={limit.displayed}
-                  tone={limit.tone}
-                  color={RING_COLORS[index + (fill === null ? 0 : 1)]!}
-                  caption={gt`resets in`}
-                  captionValue={reset}
-                  detail={limitDetail(limit)}
-                  opensUsage
-                />
-              );
-            })}
+                    }
+                  />
+                  <PopoverPopup
+                    side="left"
+                    align="start"
+                    sideOffset={16}
+                    width="sm"
+                    padding="compact"
+                  >
+                    <div className="flex flex-col gap-2.5 text-xs">
+                      <dl className="flex flex-col gap-1.5">
+                        <Row label={gt`Used`} value={tokens(context.usedTokens)} />
+                        {fill.compactsAt === null ? null : (
+                          <Row label={gt`Compacts at`} value={tokens(fill.compactsAt)} />
+                        )}
+                        {context.maxTokens ? (
+                          <Row label={gt`Model limit`} value={tokens(context.maxTokens)} />
+                        ) : null}
+                      </dl>
+                      {provider ? (
+                        <AutoCompactField
+                          environmentId={environmentId}
+                          provider={provider}
+                          providers={providers}
+                        />
+                      ) : null}
+                    </div>
+                  </PopoverPopup>
+                </Popover>
+              ) : null}
+              {ringLimits.map((limit, index) => (
+                <Tooltip key={limitKey(limit)}>
+                  <TooltipTrigger
+                    render={
+                      <LegendRow
+                        render={<Link to="/usage" onClick={openUsageLimits} />}
+                        arc={arcs[index + (fill === null ? 0 : 1)]!}
+                        label={limitLabel(limit)}
+                        value={resetIn(limit)}
+                        detail={limitDetail(limit)}
+                      />
+                    }
+                  />
+                  <TooltipPopup side="left" sideOffset={16} describesTrigger={false}>
+                    {limitDetail(limit)}
+                  </TooltipPopup>
+                </Tooltip>
+              ))}
+            </div>
           </div>
         ) : null}
-        <dl className="flex flex-col gap-1.5">
+        {load ? (
+          <MachineMeters
+            samples={recordSample(environmentId, load.snapshot)}
+            storage={storage}
+            pressure={load.pressure}
+            separated={arcs.length > 0}
+          />
+        ) : null}
+        <dl className="flex flex-col gap-1.5 empty:hidden">
           {notice === null ? null : (
             <Row label={gt({ context: "usage limits row label" })`Limits`} value={notice} />
           )}
-          {limits.slice(rings.length).map((limit) => (
-            <Row
-              key={`${limit.window.kind}:${limit.window.id}`}
-              label={limitLabel(limit)}
-              value={`${limit.displayed}%`}
-              tone={limit.tone}
-              detail={limitDetail(limit)}
-            />
-          ))}
+          {limits
+            .slice(ringLimits.length)
+            // An untouched model limit says nothing; the Usage page lists them all.
+            .filter((limit) => limit.left < 100)
+            .map((limit) => (
+              <Row
+                key={limitKey(limit)}
+                label={limitLabel(limit)}
+                value={`${limit.displayed}%`}
+                tone={limit.tone}
+                detail={limitDetail(limit)}
+              />
+            ))}
           <ThreadCostRow threadRef={isServerThread ? threadRef : null} now={now} />
         </dl>
-        {load ? (
-          <MachineGraphs
-            samples={recordSample(environmentId, load.snapshot)}
-            cpuTone={toneOf(load.pressure?.cpu)}
-            memoryTone={toneOf(load.pressure?.memory)}
-          />
-        ) : null}
-        {storage ? (
-          <dl>
-            <Row
-              label={gt({ context: "machine load row label" })`Disk`}
-              value={`${formatBytes(storage.primary.usedBytes)} / ${formatBytes(storage.primary.totalBytes)}`}
-              tone={toneOf(load?.pressure?.disk)}
-            />
-          </dl>
-        ) : null}
       </div>
     </ThreadDetailsSection>
   );
@@ -322,186 +353,228 @@ function Row({
   );
 }
 
-function Ring({
-  label,
-  percent,
-  tone,
-  color,
-  detail,
-  linePercent = null,
-  caption,
-  captionValue,
-  opensUsage = false,
-  popover,
-}: {
-  readonly label: string;
+interface Arc {
   readonly percent: number;
   readonly tone: UsageTone;
   readonly color: string;
-  readonly detail: string;
   /** Where to draw a line across the ring, clockwise from the top. */
-  readonly linePercent?: number | null;
-  readonly caption: string;
-  /** Null hides the caption with it. */
-  readonly captionValue: string | null;
-  readonly opensUsage?: boolean;
-  readonly popover?: ReactNode;
-}) {
-  const ring = (
-    <>
-      <span className="relative grid size-16 place-items-center">
-        <svg viewBox="0 0 64 64" aria-hidden className="absolute inset-0 -rotate-90">
-          <circle
-            cx="32"
-            cy="32"
-            r="28"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="5"
-            className="text-muted-foreground/20"
-          />
-          {percent > 0 ? (
-            <circle
-              cx="32"
-              cy="32"
-              r="28"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="5"
-              strokeLinecap="round"
-              pathLength="100"
-              strokeDasharray={`${Math.min(100, percent)} 100`}
-              className={toneStroke(tone, color)}
-            />
-          ) : null}
-          {linePercent === null ? null : (
-            <line
-              x1="55"
-              x2="64"
-              y1="32"
-              y2="32"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              transform={`rotate(${linePercent * 3.6} 32 32)`}
-              className="text-foreground"
-              data-ring-line
-            />
-          )}
-        </svg>
-        <span className={cn("text-sm font-semibold tabular-nums", tone && toneText(tone))}>
-          {percent}%
-        </span>
-      </span>
-      <span className="max-w-full truncate text-2xs font-medium">{label}</span>
-      {captionValue === null ? null : (
-        <span className="flex max-w-full flex-col items-center text-2xs">
-          <span className="max-w-full truncate text-muted-foreground">{caption}</span>
-          <span className="max-w-full truncate font-medium tabular-nums">{captionValue}</span>
-        </span>
-      )}
-    </>
-  );
-  const shared = {
-    "aria-label": `${label}: ${detail}`,
-    className:
-      "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-  };
-  if (popover) {
-    return (
-      <Popover>
-        <PopoverTrigger render={<button type="button" {...shared} />}>{ring}</PopoverTrigger>
-        <PopoverPopup side="left" align="start" sideOffset={16} width="sm" padding="compact">
-          {popover}
-        </PopoverPopup>
-      </Popover>
-    );
-  }
+  readonly linePercent: number | null;
+}
+
+/** Up to three rings inside each other. The list beside them names each one. */
+function Rings({ arcs }: { readonly arcs: ReadonlyArray<Arc> }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          opensUsage ? (
-            <Link to="/usage" onClick={openUsageLimits} {...shared} />
-          ) : (
-            <div role="img" tabIndex={0} {...shared} />
-          )
-        }
-      >
-        {ring}
-      </TooltipTrigger>
-      <TooltipPopup side="left" sideOffset={16} describesTrigger={false}>
-        {detail}
-      </TooltipPopup>
-    </Tooltip>
+    <svg viewBox="0 0 72 72" aria-hidden className="size-18 shrink-0 -rotate-90" data-rings>
+      {arcs.map(({ percent, tone, color, linePercent }, index) => {
+        const radius = 32 - index * 8;
+        return (
+          <g key={radius} className={toneStroke(tone, color)} stroke="currentColor" fill="none">
+            <circle cx="36" cy="36" r={radius} strokeWidth="5" opacity="0.2" />
+            {percent > 0 ? (
+              <circle
+                cx="36"
+                cy="36"
+                r={radius}
+                strokeWidth="5"
+                strokeLinecap="round"
+                pathLength="100"
+                strokeDasharray={`${Math.min(100, percent)} 100`}
+              />
+            ) : null}
+            {linePercent === null ? null : (
+              <line
+                x1={36 + radius - 4}
+                x2={36 + radius + 4}
+                y1="36"
+                y2="36"
+                stroke="currentColor"
+                strokeWidth="2"
+                transform={`rotate(${linePercent * 3.6} 36 36)`}
+                className="text-foreground"
+                data-ring-line
+              />
+            )}
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 
-function MachineGraphs({
+function LegendRow({
+  arc,
+  label,
+  value,
+  detail,
+  render,
+  // A trigger passes its own empty children, which would replace the ones below.
+  children: _,
+  ...props
+}: Omit<useRender.ComponentProps<"button">, "value"> & {
+  readonly arc: Arc;
+  readonly label: string;
+  /** What is left, or the time until a reset. */
+  readonly value: string | null;
+  readonly detail: string;
+}) {
+  return useRender({
+    defaultTagName: "button",
+    render,
+    props: mergeProps<"button">(
+      {
+        type: render ? undefined : "button",
+        "aria-label": `${label}: ${detail}`,
+        className:
+          "flex h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-start outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:h-8",
+        children: (
+          <>
+            <span
+              className={cn(
+                "size-2 shrink-0 rounded-full bg-current",
+                toneStroke(arc.tone, arc.color),
+              )}
+            />
+            <span className="min-w-0 truncate">{label}</span>
+            <span className={cn("font-semibold tabular-nums", arc.tone && toneText(arc.tone))}>
+              {arc.percent}%
+            </span>
+            {value === null ? null : (
+              <span className="ms-auto shrink-0 text-2xs text-muted-foreground tabular-nums">
+                {value}
+              </span>
+            )}
+          </>
+        ),
+      },
+      props,
+    ),
+  });
+}
+
+function MachineMeters({
   samples,
-  cpuTone,
-  memoryTone,
+  storage,
+  pressure,
+  separated,
 }: {
   readonly samples: ReadonlyArray<HostResourcesSnapshot>;
-  readonly cpuTone: UsageTone;
-  readonly memoryTone: UsageTone;
+  readonly storage: HostStorageSummary | null;
+  readonly pressure: NonNullable<ReturnType<typeof useMachineLoad>>["pressure"];
+  readonly separated: boolean;
 }) {
   const gt = useGT();
   const memoryOf = ({ availableMemoryBytes, totalMemoryBytes }: HostResourcesSnapshot) =>
     totalMemoryBytes > 0 ? percentOf(1 - availableMemoryBytes / totalMemoryBytes) : null;
   const cpuOf = ({ cpuUtilization }: HostResourcesSnapshot) =>
     cpuUtilization === null ? null : percentOf(cpuUtilization);
+  const latest = samples.at(-1);
+  const disk = storage?.primary;
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <Graph
+    <div
+      className={cn(
+        "grid grid-cols-[1fr_1.15fr_1fr] gap-3",
+        separated && "-mx-4.5 border-t border-border/65 px-4.5 pt-2.5",
+      )}
+    >
+      <Meter
         label={gt({ context: "machine load row label" })`CPU`}
-        samples={samples}
-        percentOfSample={cpuOf}
-        tone={cpuTone}
-        color="text-update"
+        percent={latest ? cpuOf(latest) : null}
+        tone={toneOf(pressure?.cpu)}
+        detail={<History samples={samples} percentOfSample={cpuOf} color="text-update" />}
       />
-      <Graph
+      <Meter
         label={gt({ context: "machine load row label" })`Memory`}
-        samples={samples}
-        percentOfSample={memoryOf}
-        tone={memoryTone}
-        color="text-success"
+        percent={latest ? memoryOf(latest) : null}
+        tone={toneOf(pressure?.memory)}
+        detail={<History samples={samples} percentOfSample={memoryOf} color="text-success" />}
+      />
+      <Meter
+        label={gt({ context: "machine load row label" })`Disk`}
+        percent={disk ? disk.usedPercent : null}
+        // The server warns by free space, which a big disk still has when it is nearly full.
+        tone={toneOf(pressure?.disk) ?? (disk && disk.usedPercent >= 90 ? "warning" : null)}
+        detail={
+          storage ? (
+            <DiskTooltip
+              storage={storage}
+              diskPressure={pressure?.disk}
+              pressureFreeBytes={pressure?.diskFreeBytes}
+            />
+          ) : null
+        }
       />
     </div>
   );
 }
 
-function Graph({
+function Meter({
   label,
-  samples,
-  percentOfSample,
+  percent,
   tone,
-  color,
+  detail,
 }: {
   readonly label: string;
+  readonly percent: number | null;
+  readonly tone: UsageTone;
+  readonly detail: ReactNode;
+}) {
+  if (percent === null) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<div tabIndex={0} />}
+        className="min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <span className="flex items-baseline justify-between gap-1">
+          <span className="min-w-0 truncate text-2xs text-muted-foreground">{label}</span>
+          <span className={cn("shrink-0 font-medium tabular-nums", toneText(tone))}>
+            {percent}%
+          </span>
+        </span>
+        <span
+          className={cn(
+            "mt-1.5 block h-1 overflow-hidden rounded-full bg-current/20",
+            toneStroke(tone, "text-muted-foreground"),
+          )}
+        >
+          <span
+            className="block h-full rounded-full bg-current"
+            style={{ width: `${Math.min(100, percent)}%` }}
+          />
+        </span>
+      </TooltipTrigger>
+      <TooltipPopup side="left" sideOffset={16}>
+        {detail}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** The last ten minutes of one reading. The right edge is now. */
+function History({
+  samples,
+  percentOfSample,
+  color,
+}: {
   readonly samples: ReadonlyArray<HostResourcesSnapshot>;
   readonly percentOfSample: (sample: HostResourcesSnapshot) => number | null;
-  readonly tone: UsageTone;
   readonly color: string;
 }) {
   const latest = samples.at(-1);
-  const current = latest ? percentOfSample(latest) : null;
-  if (!latest || current === null) return null;
+  if (!latest) return null;
   const points = samples.flatMap((sample) => {
     const percent = percentOfSample(sample);
-    // The right edge is now and the left edge ten minutes ago.
     const x = 100 - ((latest.sampledAt - sample.sampledAt) / HISTORY_MS) * 100;
     return percent === null ? [] : [`${x.toFixed(1)},${(23 - percent * 0.22).toFixed(1)}`];
   });
   return (
-    <div className="min-w-0">
-      <dl>
-        <Row label={label} value={`${current}%`} tone={tone} />
-      </dl>
+    <span className="block">
+      <T>Last 10 minutes</T>
       <svg
         viewBox="0 0 100 24"
         preserveAspectRatio="none"
         aria-hidden
-        className={cn("mt-1 h-7 w-full border-b border-border/65", toneStroke(tone, color))}
+        className={cn("mt-1 h-10 w-40 border-b border-border", color)}
       >
         <polyline
           points={points.join(" ")}
@@ -513,6 +586,6 @@ function Graph({
           vectorEffect="non-scaling-stroke"
         />
       </svg>
-    </div>
+    </span>
   );
 }

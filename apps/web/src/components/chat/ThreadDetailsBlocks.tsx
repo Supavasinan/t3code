@@ -8,7 +8,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { restrictToFirstScrollableAncestor } from "@dnd-kit/modifiers";
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
@@ -124,7 +124,7 @@ export function ThreadDetailsBlocks(props: {
         },
       }}
       collisionDetection={closestCenter}
-      modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+      modifiers={[restrictToFirstScrollableAncestor]}
       onDragStart={(event) => {
         syncHiddenBlocks();
         setDragged(THREAD_DETAILS_BLOCKS.find((block) => block.id === event.active.id) ?? null);
@@ -151,7 +151,11 @@ export function ThreadDetailsBlocks(props: {
               <div
                 key={block.id}
                 data-thread-details-block-id={block.id}
-                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
+                className={cn(
+                  "group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40",
+                  // Two short rows share a line. A longer one, like a machine's name, takes its own.
+                  group === "workspace" ? "max-w-full min-w-[calc(50%-1px)] grow" : "min-w-0",
+                )}
               >
                 <BlockGrip
                   block={block}
@@ -186,7 +190,14 @@ export function ThreadDetailsBlocks(props: {
                     showHeading={false}
                     separated={false}
                   >
-                    <div className="flex flex-col">{rows}</div>
+                    <div
+                      className={cn(
+                        "flex",
+                        group === "workspace" ? "flex-wrap gap-x-0.5" : "flex-col",
+                      )}
+                    >
+                      {rows}
+                    </div>
                   </ThreadDetailsSection>
                 )}
               </div>
@@ -196,7 +207,7 @@ export function ThreadDetailsBlocks(props: {
       </SortableContext>
       {/* The popover positions with a transform, which would offset a fixed overlay inside it. */}
       {createPortal(
-        <DragOverlay dropAnimation={null} zIndex={100} modifiers={[restrictToVerticalAxis]}>
+        <DragOverlay dropAnimation={null} zIndex={100}>
           {dragged ? (
             <div
               className={cn(
@@ -263,10 +274,10 @@ const BlockGrip = memo(function BlockGrip(props: {
         {...listeners}
         aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
-          "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
+          "z-10 flex h-7 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           // A section's grip centers on its first row, which is 24px tall in compact sections.
           props.inset === "section"
-            ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
+            ? "start-0 top-1.5 group-has-[[data-thread-details-compact-rows]]/block:h-6"
             : "-start-2 top-0",
           isDragging && "opacity-100",
         )}

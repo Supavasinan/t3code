@@ -1628,6 +1628,125 @@ describe("sidebar thread card layout", () => {
   });
 });
 
+describe("sidebar project folders", () => {
+  it("shows the running time beside the title and the computer, pull request and agent below", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    });
+    const web = project("web");
+    const { environmentId } = web;
+    const startedAt = "2026-01-01T00:00:00.000Z";
+    vi.setSystemTime("2026-01-01T01:20:00.000Z");
+    stack.defer(() => vi.useRealTimers());
+    const runId = RunId.make("run-folder");
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId, label: "devbox" },
+      { environmentId: EnvironmentId.make("remote"), label: "Studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId,
+        id: ThreadId.make("thread-folder"),
+        projectId: web.id,
+        title: "A title long enough to fill the whole line of a sidebar row",
+        runtime: {
+          status: "running",
+          activeRunId: runId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: startedAt,
+        },
+        latestRun: {
+          runId,
+          status: "running",
+          requestedAt: startedAt,
+          startedAt,
+          completedAt: null,
+          assistantMessageId: null,
+        },
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 4242,
+            url: "https://github.com/pingdotgg/t3code/pull/4242",
+            source: "manual",
+            linkedAt: startedAt,
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      }),
+      threadShell(web.id, 1),
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    const startThread = vi.fn().mockResolvedValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId, projectId: web.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const sidebar = (rows: string) => (
+      <SidebarProvider key={rows}>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(sidebar("multiline"));
+
+    const row = screen.getByRole("button", { name: /^A title long enough.*Working/ });
+    await expect.element(row).toBeVisible();
+    await expect.element(row.getByRole("link", { name: /PR #4242/ })).toBeVisible();
+    // The spinner stands for "Working", so only the time follows it.
+    expect(row.element().textContent).not.toContain("Working");
+    expect(row.element().textContent).toContain("1h 20m");
+    await expect.element(row.getByText("devbox")).toBeVisible();
+
+    // The status stands left of the title, under the folder's icon.
+    const folder = screen.getByRole("button", { name: "web", exact: true });
+    const left = (element: Element) => element.getBoundingClientRect().left;
+    const expectStatusLeftOfTitle = () => {
+      const name = left(folder.getByText("web").element());
+      expect(left(row.element().querySelector("svg")!)).toBeLessThan(name);
+      expect(left(row.getByText(/^A title long enough/).element())).toBeCloseTo(name, 0);
+    };
+    expectStatusLeftOfTitle();
+
+    __setClientSettingsForTests({ ...getClientSettings(), boringSidebarMultilineRows: false });
+    await screen.rerender(sidebar("one-line"));
+    await expect.element(row.getByText("devbox")).not.toBeInTheDocument();
+    expect(row.element().textContent).toContain("1h 20m");
+    expectStatusLeftOfTitle();
+
+    await screen.getByRole("button", { name: "New thread in web" }).click();
+    expect(startThread).toHaveBeenCalledOnce();
+    await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+    await folder.click();
+    await expect
+      .element(screen.getByTestId("sidebar-project-folder").getByText("2", { exact: true }))
+      .toBeVisible();
+  });
+});
+
 describe("sidebar thread group collapse", () => {
   // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
   it("expands a group in Snoozed without collapsing it in Active", async () => {

@@ -1951,6 +1951,12 @@ body {
   padding: 0;
 }
 
+/* Dragging a sidebar thread or a pane over an open page, whose own document would take the pointer. */
+:is([data-thread-context-dragging], [data-pane-dragging])
+  :is([data-preview-viewport], webview, iframe) {
+  pointer-events: none !important;
+}
+
 [data-preview-url-input],
 [data-script-command-input] {
   font-variant-ligatures: none;
@@ -2975,16 +2981,20 @@ code {
   @media (min-width: 640px) {
     .chat-composer-lane {
       padding-inline-start: calc(
-        env(safe-area-inset-left) + 3rem + var(--chat-lane-inset-start, 0px)
+        env(safe-area-inset-left) + var(--chat-side-space, 3rem) + var(--chat-lane-inset-start, 0px)
       );
-      padding-inline-end: calc(env(safe-area-inset-right) + 3rem + var(--chat-lane-inset-end, 0px));
+      padding-inline-end: calc(
+        env(safe-area-inset-right) + var(--chat-side-space, 3rem) + var(--chat-lane-inset-end, 0px)
+      );
     }
     [data-chat-canvas] .messages-timeline-scroll {
       padding-inline-start: calc(
-        3rem + var(--chat-lane-inset-start, 0px) - var(--chat-timeline-gutter, 0px)
+        var(--chat-side-space, 3rem) + var(--chat-lane-inset-start, 0px) -
+          var(--chat-timeline-gutter, 0px)
       );
       padding-inline-end: calc(
-        3rem + var(--chat-lane-inset-end, 0px) - var(--chat-timeline-gutter, 0px)
+        var(--chat-side-space, 3rem) + var(--chat-lane-inset-end, 0px) -
+          var(--chat-timeline-gutter, 0px)
       );
     }
   }

@@ -8,7 +8,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
-import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
+import { SessionPaneContext } from "./chat/SessionPane";
+import { SubagentPaneHeader } from "./chat/SideThreadPane";
+import {
+  PanelTitleActionsContext,
+  PanelTitleShownContext,
+  RightPanelTabs,
+  type RightPanelTabsProps,
+} from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
@@ -298,4 +305,93 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
   });
   expect(onMoveSurfaces).not.toHaveBeenCalled();
   expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
+});
+
+it("splits the panel from its button and from a tab's menu", async () => {
+  showContextMenu.mockReset();
+  const onSetPanes = vi.fn();
+  await using screen = await render(
+    panel(DIFF_SURFACE, [BROWSER_SURFACE, DIFF_SURFACE], { onSetPanes }),
+  );
+  const splitButton = screen.getByRole("button", { name: "Split view" });
+  await userEvent.click(splitButton);
+  expect(onSetPanes).toHaveBeenLastCalledWith(["diff", "browser:tab-1"]);
+
+  const chooseFromBrowserTab = async (action: string) => {
+    showContextMenu.mockResolvedValueOnce(action);
+    await act(async () => {
+      screen
+        .getByRole("button", { name: "Browser", exact: true })
+        .element()
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    return showContextMenu.mock.lastCall![0] as Array<{ id: string }>;
+  };
+  expect(await chooseFromBrowserTab("show-beside")).toContainEqual({
+    id: "show-beside",
+    label: "Show beside",
+    disabled: false,
+  });
+  await vi.waitFor(() => expect(onSetPanes).toHaveBeenCalledTimes(2));
+  expect(onSetPanes).toHaveBeenLastCalledWith(["diff", "browser:tab-1"]);
+
+  const paneIds = ["diff", "browser:tab-1"];
+  await screen.rerender(
+    panel(DIFF_SURFACE, [BROWSER_SURFACE, DIFF_SURFACE], { onSetPanes, paneIds }),
+  );
+  await chooseFromBrowserTab("leave-split");
+  await vi.waitFor(() => expect(onSetPanes).toHaveBeenLastCalledWith(["diff"]));
+  await userEvent.click(splitButton);
+  expect(onSetPanes).toHaveBeenLastCalledWith([]);
+
+  await screen.rerender(panel(DIFF_SURFACE, [DIFF_SURFACE], { onSetPanes }));
+  await expect.element(splitButton).toBeDisabled();
+  await screen.rerender(panel(DIFF_SURFACE));
+  await expect.element(splitButton).not.toBeInTheDocument();
+});
+
+it("keeps an agent's name and its open tab in view in a narrow session", async () => {
+  const agents = Array.from({ length: 5 }, (_, index): RightPanelSurface => ({
+    id: `browser:tab-${index}`,
+    kind: "preview",
+    resourceId: `tab-${index}`,
+  }));
+  await using screen = await render(
+    <div style={{ width: 900 }} data-testid="session">
+      <SessionPaneContext value={{ id: "1", focused: true, expanded: false, narrow: true }}>
+        {panel(agents[4]!, agents, { children: <SubagentPaneHeader title="Review" /> })}
+      </SessionPaneContext>
+    </div>,
+  );
+  await expect.element(screen.getByRole("heading", { name: "Review" })).toBeVisible();
+
+  const strip = screen.container.querySelector("[data-right-panel-tab-list]")!;
+  const tab = screen.container.querySelector("[data-active-tab='true']")!;
+  screen.getByTestId("session").element().setAttribute("style", "width: 340px");
+  await vi.waitFor(() => {
+    const viewport = strip
+      .querySelector("[data-slot=scroll-area-viewport]")!
+      .getBoundingClientRect();
+    const open = tab.getBoundingClientRect();
+    expect(viewport.width).toBeLessThan(340);
+    expect(open.right).toBeLessThanOrEqual(viewport.right + 1);
+  });
+});
+
+it("moves an agent's actions into a bar that already names it", async () => {
+  const bar = document.createElement("div");
+  document.body.append(bar);
+  using _bar = { [Symbol.dispose]: () => bar.remove() };
+  const onOpenInMainView = vi.fn();
+  await using screen = await render(
+    <PanelTitleActionsContext value={bar}>
+      <PanelTitleShownContext value>
+        <SubagentPaneHeader title="Review" onOpenInMainView={onOpenInMainView} />
+      </PanelTitleShownContext>
+    </PanelTitleActionsContext>,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Open in main view" }));
+  expect(onOpenInMainView).toHaveBeenCalledOnce();
+  expect(bar.querySelector("button")).not.toBeNull();
+  await expect.element(screen.getByRole("heading", { name: "Review" })).not.toBeInTheDocument();
 });

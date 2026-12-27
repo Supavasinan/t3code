@@ -63,7 +63,8 @@ function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
     origin.focus({ preventScroll: true });
     if (ownerDocument.activeElement === origin) return true;
   }
-  const toggle = ownerDocument.querySelector<HTMLButtonElement>("[data-right-panel-toggle]");
+  const session = host.closest("[data-session-pane]") ?? ownerDocument;
+  const toggle = session.querySelector<HTMLButtonElement>("[data-right-panel-toggle]");
   toggle?.focus();
   return toggle !== null && ownerDocument.activeElement === toggle;
 }
@@ -189,6 +190,8 @@ function PreviewPanelShellFrame(
       onMouseUp={props.onMouseUp}
       className={cn(
         "relative flex h-full min-h-0 min-w-0 max-w-full flex-col self-stretch bg-background",
+        // In a free layout the panes are placed in the workspace, not in this panel.
+        "in-data-[pane-workspace=free]:static in-data-[pane-workspace=free]:border-l-0",
         isInline
           ? maximized
             ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
@@ -216,7 +219,12 @@ function PreviewPanelShellFrame(
       data-preview-panel-mode={props.mode}
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
-      {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
+      {isInline && !maximized ? (
+        <RightPanelResizeHandle
+          handlers={handlers}
+          className="in-data-[pane-workspace=free]:hidden"
+        />
+      ) : null}
       {/* Content stays pinned to the right edge, so closing uncovers the chat
           instead of sliding the tab bar under the title bar controls. The width
           is passed through explicitly because the property does not inherit. */}

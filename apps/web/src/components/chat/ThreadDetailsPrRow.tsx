@@ -588,29 +588,41 @@ export function ThreadDetailsPrRow({
   );
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  const numberAndChecks = (
+    <>
+      <span aria-hidden className="me-1 shrink-0 tabular-nums">
+        #{number}
+      </span>
+      {showChecks && checksRollup !== null ? (
+        <PullRequestChecksPopover
+          checksState={checksRollup}
+          checks={detail.checks}
+          variant="count"
+          render={
+            <ThreadDetailsControl
+              part="checks"
+              tone={checksRollup === "failing" ? "destructive" : "default"}
+            />
+          }
+        />
+      ) : null}
+    </>
+  );
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {detail !== null && trailingAction === null && !watching ? (
+        <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
+          {openRow(detail.title, "primary")}
+          <span className="flex shrink-0 items-center gap-0.5 pe-1.5 text-xs text-muted-foreground">
+            {numberAndChecks}
+          </span>
+        </div>
+      ) : detail !== null ? (
         <div className="pb-1.5">
           {openRow(detail.title, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8">
-            <span aria-hidden className="me-1 shrink-0 tabular-nums">
-              #{number}
-            </span>
-            {showChecks && checksRollup !== null ? (
-              <PullRequestChecksPopover
-                checksState={checksRollup}
-                checks={detail.checks}
-                variant="count"
-                render={
-                  <ThreadDetailsControl
-                    part="checks"
-                    tone={checksRollup === "failing" ? "destructive" : "default"}
-                  />
-                }
-              />
-            ) : null}
+            {numberAndChecks}
             {watchControl("icon")}
             <span className="flex-1" />
             {trailingAction ? (

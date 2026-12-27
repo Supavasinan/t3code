@@ -237,7 +237,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           isPanel && cn("not-sr-only ml-0 min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
         )}
       >
-        {primaryLabel}
+        {isPanel && primaryOption ? primaryOption.label : primaryLabel}
       </span>
     </ThreadDetailsControl>
   );

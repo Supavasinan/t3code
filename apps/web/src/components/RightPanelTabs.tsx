@@ -46,6 +46,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Columns2Icon,
   FileDiff,
   Files,
   Globe2,
@@ -63,6 +64,8 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  createContext,
+  use,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -74,7 +77,11 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  isPreviewFileSurface,
+  MAX_RIGHT_PANEL_PANES,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -120,6 +127,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import { SessionPaneContext } from "./chat/SessionPane";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -155,6 +163,12 @@ export interface RightPanelTabsProps {
   /** Maps server-local session ids to desktop runtime ids; session ids cannot address desktop operations. */
   previewRuntimeTabId?: ((tabId: string) => string) | undefined;
   terminalLabelsById: ReadonlyMap<string, string>;
+  /** The tabs shown together, when the panel is split. */
+  paneIds?: readonly string[] | undefined;
+  /** Absent where the panel cannot split. */
+  onSetPanes?: (surfaceIds: readonly string[]) => void;
+  /** Moves the panel, where its one tab has no pane header to drag. */
+  panelGrip?: ReactNode;
   onActivate: (surface: RightPanelSurface) => void;
   onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
@@ -256,6 +270,8 @@ const SURFACE_UNAVAILABLE_HINTS = {
 type TabContextMenuAction =
   | "open-in-main-view"
   | "keep-open"
+  | "show-beside"
+  | "leave-split"
   | "rename"
   | "copy-path"
   | "duplicate"
@@ -557,7 +573,7 @@ function RightPanelEmptyState(props: {
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >
@@ -654,7 +670,7 @@ function RightPanelEmptyState(props: {
   );
 }
 
-function surfaceTitle(
+export function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
@@ -837,7 +853,7 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
   shell !== null && shell.lineage.sideChat !== true;
-const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+export const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null
     ? null
     : shell.lineage.sideChat === true
@@ -1290,8 +1306,22 @@ function RightPanelTab(
   );
 }
 
+/** Where the open tab puts its actions when the tab bar or a pane header is also its title bar. */
+export const PanelTitleActionsContext = createContext<HTMLElement | null>(null);
+/** Whether that bar always names the open tab. A crowded tab bar can scroll the name away. */
+export const PanelTitleShownContext = createContext(false);
+
+function revealActiveTab(list: HTMLElement | null) {
+  list
+    ?.querySelector<HTMLElement>("[data-active-tab='true']")
+    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
+  const [titleActions, setTitleActions] = useState<HTMLElement | null>(null);
+  // Under a narrow session's chat there is height for one row only.
+  const oneRow = use(SessionPaneContext)?.narrow === true && props.paneIds === undefined;
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
@@ -1509,6 +1539,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     action.onClick();
   };
 
+  const shownIds = props.paneIds ?? (props.activeSurfaceId === null ? [] : [props.activeSurfaceId]);
+  const toggleSplit = () => {
+    if (props.paneIds) {
+      props.onSetPanes?.([]);
+      return;
+    }
+    const index = props.surfaces.findIndex((surface) => surface.id === props.activeSurfaceId);
+    const beside = props.surfaces[index + 1] ?? props.surfaces[index - 1];
+    if (beside) props.onSetPanes?.([...shownIds, beside.id]);
+  };
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1525,6 +1565,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
+    }
+    if (props.onSetPanes && props.surfaces.length > 1) {
+      items.push(
+        props.paneIds?.includes(surface.id)
+          ? { id: "leave-split", label: gt`Remove from split view` }
+          : {
+              id: "show-beside",
+              label: gt`Show beside`,
+              disabled: shownIds.includes(surface.id) || shownIds.length >= MAX_RIGHT_PANEL_PANES,
+            },
+      );
     }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
@@ -1587,6 +1638,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (isPreviewFileSurface(surface)) {
           props.onKeepFile?.(surface.relativePath);
         }
+        break;
+      case "show-beside":
+        props.onSetPanes?.([...shownIds, surface.id]);
+        break;
+      case "leave-split":
+        props.onSetPanes?.(shownIds.filter((id) => id !== surface.id));
         break;
       case "rename":
         setRenamingDevice(surface.id);
@@ -1668,8 +1725,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the active tab DOM node into view after it changes or the tab strip starts overflowing
   useEffect(() => {
     if (!props.activeSurfaceId || !tabScrollState.hasOverflow) return;
-    const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
-    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    revealActiveTab(tabListRef.current);
   }, [props.activeSurfaceId, tabScrollState.hasOverflow]);
 
   const attachTabStrip = (strip: HTMLDivElement | null) => {
@@ -1695,9 +1751,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     };
 
     const content = viewport.firstElementChild;
+    let stripWidth = strip.clientWidth;
     const stopObserving = observeResize(
       content ? [strip, viewport, content] : [strip, viewport],
-      update,
+      () => {
+        update();
+        if (strip.clientWidth === stripWidth) return;
+        // A session that gets narrower must not leave its open tab outside the strip.
+        stripWidth = strip.clientWidth;
+        revealActiveTab(list);
+      },
     );
     viewport.addEventListener("scroll", update, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: false });
@@ -1750,6 +1813,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
           props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          oneRow && "h-10 min-h-10 border-b border-border/60",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1971,6 +2035,36 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
+        {oneRow ? (
+          <div ref={setTitleActions} className="flex shrink-0 items-center gap-1 empty:hidden" />
+        ) : null}
+        {props.panelGrip}
+        {props.onSetPanes && props.activeSurfaceId !== null ? (
+          <SharedTooltipTrigger
+            render={
+              <span className="inline-flex shrink-0 [-webkit-app-region:no-drag]">
+                <Button
+                  aria-label={gt`Split view`}
+                  aria-pressed={props.paneIds !== undefined}
+                  disabled={props.surfaces.length < 2}
+                  onClick={toggleSplit}
+                  size="icon-xs"
+                  variant={props.paneIds ? "secondary" : "ghost-muted"}
+                >
+                  <Columns2Icon className="size-3.5" />
+                </Button>
+              </span>
+            }
+            label={
+              props.surfaces.length < 2
+                ? gt`Open a second tab to split the panel`
+                : props.paneIds
+                  ? gt`Show one tab`
+                  : gt`Show two tabs together`
+            }
+            side="bottom"
+          />
+        ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -1983,7 +2077,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ) : null}
       </div>
       {/* Positioned for the document panels kept behind the selected tab. */}
-      <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className="relative flex min-h-0 flex-1 flex-col in-data-[pane-workspace=free]:static"
+        data-right-panel-surface-content
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
@@ -2010,7 +2107,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
-          props.children
+          <PanelTitleActionsContext value={titleActions}>{props.children}</PanelTitleActionsContext>
         )}
       </div>
     </PreviewPanelShell>

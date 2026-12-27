@@ -56,6 +56,18 @@ afterEach(() => {
 });
 
 describe("openPreviewSession", () => {
+  it("shows a Claude artifact beside the open tab and any other link in its place", async () => {
+    const panels = useRightPanelStore.getState();
+    const openPreview = async () => AsyncResult.success(snapshot);
+    const paneIds = () => Object.values(useRightPanelStore.getState().byThreadKey)[0]?.paneIds;
+    panels.open(threadRef, "diff");
+    await openUrlInPreview({ threadRef, openPreview, url: "https://t3.chat/" });
+    expect(paneIds()).toBeUndefined();
+    panels.open(threadRef, "diff");
+    await openUrlInPreview({ threadRef, openPreview, url: "https://claude.ai/artifact/P64B6" });
+    expect(paneIds()).toEqual(["diff", "browser:tab-1"]);
+  });
+
   it("duplicates a browser beside its source using its URL, profile, viewport and runtime", async () => {
     const source: PreviewSessionSnapshot = {
       ...snapshot,

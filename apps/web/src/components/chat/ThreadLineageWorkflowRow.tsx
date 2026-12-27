@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -70,9 +71,11 @@ function WorkflowMemberRow({
   providers,
   providerEntries,
   driver,
+  environmentId,
   onOpen,
 }: {
   member: RuntimeSubagent;
+  environmentId: EnvironmentId;
   providerInstanceId: ProviderInstanceId;
   provider: ServerProvider | undefined;
   providers: ReadonlyArray<ServerProvider> | undefined;
@@ -94,7 +97,15 @@ function WorkflowMemberRow({
               part="row"
               aria-label={gt`Open ${{ title: member.title }} chat`}
               disabled={!canOpen}
-              {...(canOpen ? trigger((intent) => onOpen(threadId, intent)) : {})}
+              {...(canOpen
+                ? trigger((intent) => onOpen(threadId, intent), {
+                    thread: {
+                      environmentId,
+                      threadId: ThreadId.make(threadId),
+                      title: member.title,
+                    },
+                  })
+                : {})}
             />
           }
         >
@@ -143,6 +154,7 @@ export function ThreadLineageWorkflowRow({
   providers,
   providerEntries,
   driver,
+  environmentId,
   onOpenThread,
   onStop,
   stopping,
@@ -155,6 +167,7 @@ export function ThreadLineageWorkflowRow({
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly driver: ProviderDriverKind | undefined;
+  readonly environmentId: EnvironmentId;
   readonly onOpenThread: (threadId: string, intent: SideThreadOpenIntent) => void;
   readonly onStop?: (() => void) | undefined;
   readonly stopping: boolean;
@@ -269,6 +282,7 @@ export function ThreadLineageWorkflowRow({
                         providers={providers}
                         providerEntries={providerEntries}
                         driver={driver}
+                        environmentId={environmentId}
                         onOpen={onOpenThread}
                       />
                     ))}
@@ -286,6 +300,7 @@ export function ThreadLineageWorkflowRow({
               providers={providers}
               providerEntries={providerEntries}
               driver={driver}
+              environmentId={environmentId}
               onOpen={onOpenThread}
             />
           ))}

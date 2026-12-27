@@ -17,6 +17,15 @@ import {
   linkedThreadSurface,
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
+import {
+  CHAT_PANE,
+  fitLayout,
+  type FloatingPanes,
+  hasPane,
+  isPaneCorner,
+  type PaneNode,
+  readPaneNode,
+} from "./components/chat/paneLayout";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
@@ -138,7 +147,9 @@ const threadSurface = (threadId: ThreadId): ThreadSurface => ({
  * subagents opened here saved it as `side-chat`.
  */
 export function decodeThreadSurface(surface: object): ThreadSurface | null {
-  const { kind, threadId } = surface as Record<string, unknown>;
+  const { kind, threadId, session } = surface as Record<string, unknown>;
+  // An earlier build kept whole sessions as tabs; they stand beside the chat now.
+  if (session === true) return null;
   if ((kind !== "thread" && kind !== "side-chat") || typeof threadId !== "string") return null;
   return threadId === "" ? null : threadSurface(ThreadId.make(threadId));
 }
@@ -172,6 +183,12 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
+  /** Tabs shown together as a split view: two or more, the selected tab among them. */
+  paneIds?: readonly string[];
+  /** Where the user put the panes, minimized ones aside; the chat is in it once they moved it. */
+  layout?: PaneNode;
+  /** Minimized panes, by the corner of the chat they float in. */
+  floating?: FloatingPanes;
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
@@ -229,7 +246,8 @@ interface RightPanelStoreState {
     device: Pick<DeviceTabTarget, "hostId" | "deviceId">,
   ) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string, fallback: string) => void;
-  openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
+  /** `beside` keeps what the open panel shows and adds another pane. */
+  openBrowser: (ref: ScopedThreadRef, tabId: string | null, beside?: boolean) => void;
   openFile: (
     ref: ScopedThreadRef,
     relativePath: string,
@@ -314,6 +332,10 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  /** Shows these tabs together; fewer than two ends the split view. */
+  setPanes: (ref: ScopedThreadRef, surfaceIds: readonly string[]) => void;
+  /** Without a layout, the panes go back to their standard places. */
+  setPaneLayout: (ref: ScopedThreadRef, layout?: PaneNode, floating?: FloatingPanes) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
@@ -527,13 +549,106 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+// shortcut: four panes fill a laptop screen and each browser page costs memory, raise it for bigger ones.
+export const MAX_RIGHT_PANEL_PANES = 4;
+
+const withPanes = (
+  current: ThreadRightPanelState,
+  surfaceIds: readonly string[],
+): ThreadRightPanelState => {
+  const paneIds = surfaceIds.slice(-MAX_RIGHT_PANEL_PANES);
+  const { activeSurfaceId } = current;
+  return {
+    ...current,
+    isOpen: true,
+    paneIds,
+    activeSurfaceId:
+      activeSurfaceId !== null && paneIds.includes(activeSurfaceId)
+        ? activeSurfaceId
+        : (paneIds[0] ?? activeSurfaceId),
+  };
+};
+
+/** Adds the surface `next` opened to what `current` showed. A closed panel showed nothing. */
+const withPaneBeside = (
+  current: ThreadRightPanelState,
+  next: ThreadRightPanelState,
+  surfaceId: string,
+): ThreadRightPanelState => {
+  if (!current.isOpen || current.activeSurfaceId === null) return next;
+  const shown = current.paneIds ?? [current.activeSurfaceId];
+  return withPanes(next, [...shown.filter((id) => id !== surfaceId), surfaceId]);
+};
+
+export const shownPaneIds = (
+  state: Pick<ThreadRightPanelState, "paneIds" | "activeSurfaceId">,
+): readonly string[] =>
+  state.paneIds ?? (state.activeSurfaceId === null ? [] : [state.activeSurfaceId]);
+
+/** Keeps a split view to open tabs after any change, with the selected tab as one of its panes. */
+const withCurrentPanes = (
+  previous: ThreadRightPanelState,
+  next: ThreadRightPanelState,
+): ThreadRightPanelState => {
+  if (next === previous) return next;
+  const { paneIds: split, layout, floating, ...rest } = next;
+  if (split === undefined && layout === undefined && floating === undefined) return next;
+  const isOpen = (id: string | null) => next.surfaces.some((surface) => surface.id === id);
+  const isFloating = (id: string) => floating?.[id] !== undefined;
+  const focused = previous.activeSurfaceId;
+  let selected = next.activeSurfaceId;
+  // A minimized pane stays when another tab is selected, as a split view's other panes do.
+  const before = split ?? (floating === undefined ? undefined : shownPaneIds(previous));
+  let shown = before ?? shownPaneIds(next);
+  if (selected !== null && !shown.includes(selected)) {
+    const closedFocusedPane =
+      !isOpen(focused) && previous.surfaces.some((surface) => surface.id === selected);
+    if (closedFocusedPane && shown.some(isOpen)) {
+      // Another pane takes over, not the closed tab's neighbor in the tab strip.
+      selected = shown.find(isOpen) ?? selected;
+    } else {
+      const replacement = selected;
+      const replaced =
+        focused !== null && shown.includes(focused) && !isFloating(focused)
+          ? focused
+          : shown.find((id) => isOpen(id) && !isFloating(id));
+      shown =
+        replaced === undefined
+          ? [...shown, replacement]
+          : shown.map((id) => (id === replaced ? replacement : id));
+    }
+  }
+  shown = shown.filter(isOpen);
+  const minimized = Object.entries(floating ?? {}).filter(([id]) => shown.includes(id));
+  const docked = shown.filter((id) => !isFloating(id));
+  const free = minimized.length > 0 || hasPane(layout, CHAT_PANE);
+  let placed =
+    layout === undefined && !free
+      ? undefined
+      : fitLayout(layout ?? CHAT_PANE, free ? [CHAT_PANE, ...docked] : docked);
+  if (minimized.length === 0) {
+    // With the chat on the left again, the panel is back beside it.
+    if (typeof placed === "object" && placed.axis === "row" && placed.first === CHAT_PANE) {
+      placed = placed.second;
+    }
+    if (typeof placed === "string") placed = undefined;
+  }
+  return {
+    ...rest,
+    activeSurfaceId: selected,
+    ...(shown.length > 1 ? { paneIds: shown } : {}),
+    ...(placed === undefined ? {} : { layout: placed }),
+    ...(minimized.length === 0 ? {} : { floating: Object.fromEntries(minimized) }),
+  };
+};
+
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Record<string, ThreadRightPanelState> => {
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  const next = withCurrentPanes(current, updater(current));
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&
@@ -1004,9 +1119,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
                 (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+              const layout = readPaneNode(validThreadState?.layout);
               return [
                 threadKey,
-                {
+                withCurrentPanes(EMPTY_THREAD_STATE, {
                   isOpen,
                   surfaces,
                   activeSurfaceId,
@@ -1028,7 +1144,24 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
-                },
+                  ...(Array.isArray(validThreadState?.paneIds)
+                    ? {
+                        paneIds: validThreadState.paneIds.filter(
+                          (id): id is string => typeof id === "string",
+                        ),
+                      }
+                    : {}),
+                  ...(layout === undefined ? {} : { layout }),
+                  ...(validThreadState?.floating && typeof validThreadState.floating === "object"
+                    ? {
+                        floating: Object.fromEntries(
+                          Object.entries(validThreadState.floating).filter(([, corner]) =>
+                            isPaneCorner(corner),
+                          ),
+                        ),
+                      }
+                    : {}),
+                }),
               ];
             }),
         )
@@ -1274,14 +1407,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           })),
         ),
-      openBrowser: (ref, tabId) =>
+      openBrowser: (ref, tabId, beside = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const surface = browserSurface(tabId);
             const withoutPlaceholder = tabId
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
-            return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
+            const next = upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
+            return beside ? withPaneBeside(current, next, surface.id) : next;
           }),
         ),
       openPullRequest: (ref, target) =>
@@ -1748,6 +1882,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             current.isOpen ? { ...current, isOpen: false } : current,
           ),
         ),
+      setPanes: (ref, surfaceIds) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => withPanes(current, surfaceIds)),
+        ),
+      setPaneLayout: (ref, layout, floating) =>
+        set((state) =>
+          automaticUpdate(
+            state,
+            scopedThreadKey(ref),
+            ({ layout: _layout, floating: _floating, ...current }) => ({
+              ...current,
+              ...(layout === undefined ? {} : { layout }),
+              ...(floating === undefined ? {} : { floating }),
+            }),
+          ),
+        ),
       setMaximized: (ref, maximized) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => {
@@ -1928,6 +2078,15 @@ export function selectThreadRightPanelState(
 ): ThreadRightPanelState {
   if (!ref) return EMPTY_THREAD_STATE;
   return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
+}
+
+/** Selects a split view's pane once the pointer or focus enters it. */
+export function focusRightPanelPane(ref: ScopedThreadRef, surfaceId: string): boolean {
+  const { byThreadKey, activateSurface } = useRightPanelStore.getState();
+  const state = selectThreadRightPanelState(byThreadKey, ref);
+  if (state.activeSurfaceId === surfaceId || !state.paneIds?.includes(surfaceId)) return false;
+  activateSurface(ref, surfaceId);
+  return true;
 }
 
 export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {

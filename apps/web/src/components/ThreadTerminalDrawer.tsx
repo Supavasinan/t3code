@@ -151,7 +151,8 @@ function clampDrawerHeight(height: number, maxHeight: number): number {
 }
 
 function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
-  return drawer?.closest<HTMLElement>("[data-chat-column]") ?? null;
+  // A chat placed in a free layout can be shorter than its column.
+  return drawer?.closest<HTMLElement>("[data-pane-id], [data-chat-column]") ?? null;
 }
 
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {

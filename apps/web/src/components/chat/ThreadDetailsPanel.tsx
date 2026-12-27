@@ -15,6 +15,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ThreadDetailsDashboard } from "./ThreadDetailsDashboard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -343,20 +344,31 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.tasks && props.taskList ? (
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
             ) : null,
-          usage: visible.usage ? (
-            <ThreadDetailsUsage
-              {...props.usage}
-              environmentId={props.environmentId}
+          dashboard: visible.dashboard ? (
+            <ThreadDetailsDashboard
+              threadRef={activeThreadRef}
+              isServerThread={props.isServerThread}
               cwd={props.gitCwd}
+              usage={props.usage}
             />
           ) : null,
+          // The dashboard shows these three, so their own rows return only when it is off.
+          usage:
+            visible.usage && !visible.dashboard ? (
+              <ThreadDetailsUsage
+                {...props.usage}
+                environmentId={props.environmentId}
+                cwd={props.gitCwd}
+              />
+            ) : null,
           context:
-            visible.context && props.usage.contextWindow ? (
+            visible.context && !visible.dashboard && props.usage.contextWindow ? (
               <ThreadDetailsContext usage={props.usage.contextWindow} />
             ) : null,
-          machineLoad: visible.machineLoad ? (
-            <ThreadDetailsMachineLoad environmentId={props.environmentId} />
-          ) : null,
+          machineLoad:
+            visible.machineLoad && !visible.dashboard ? (
+              <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+            ) : null,
         };
         return (
           <>

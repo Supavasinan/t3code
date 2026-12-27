@@ -2,9 +2,19 @@ import {
   type SideThreadOpenIntent,
   sideThreadOpenIntentOf,
 } from "@t3tools/client-runtime/side-thread";
+import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { createContext, use, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  createContext,
+  use,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
+import { canOpenSessionBeside, openSessionBeside } from "../components/chat/SessionPane";
+import { startThreadDrag } from "../components/chat/startThreadDrag";
+import type { ThreadContextDropRef } from "../components/chat/threadContextDrop.logic";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { useOwnerWindow } from "../lib/ownerWindow";
 import { isMacPlatform } from "../lib/utils";
@@ -17,19 +27,33 @@ import { readLocalApi } from "../localApi";
 export const SideThreadsOpenContext = createContext(true);
 
 /**
- * The handlers every row, card and chip that opens a subagent, a side chat or a linked thread
- * shares: click and Enter open it where the setting says, the modifier or a middle click in the
- * other place. Pass `panel: false` to hide the panel action outside pop-outs too.
- * Where threads cannot be opened (`SideThreadsOpenContext`) it gives no handlers at all.
+ * The handlers everything that opens a subagent, a side chat or a linked thread shares. `panel:
+ * false` hides the panel action, and `thread` lets it be dragged into the split view. Where threads
+ * cannot be opened (`SideThreadsOpenContext`) it gives no handlers at all.
  */
 export function useSideThreadTrigger() {
   const gt = useGT();
   const canOpen = use(SideThreadsOpenContext);
   const view = useOwnerWindow();
-  return (open: (intent: SideThreadOpenIntent) => void, options?: { readonly panel?: boolean }) => {
+  const router = useRouter({ warn: false });
+  return (
+    open: (intent: SideThreadOpenIntent) => void,
+    options?: {
+      readonly panel?: boolean;
+      readonly thread?: (ThreadContextDropRef & { readonly title: string }) | undefined;
+    },
+  ) => {
     if (!canOpen) return {};
+    // The split view is in the main window.
+    const thread = view === window ? options?.thread : undefined;
     const mac = isMacPlatform(navigator.platform);
     return {
+      ...(thread
+        ? {
+            onPointerDown: (event: ReactPointerEvent) =>
+              void startThreadDrag(event.nativeEvent, thread, { from: event.currentTarget }),
+          }
+        : {}),
       onClick: (event: MouseEvent) => open(sideThreadOpenIntentOf(event, mac)),
       // Middle button: keeps the browser's autoscroll from starting under the click.
       onMouseDown: (event: MouseEvent) => {
@@ -55,12 +79,16 @@ export function useSideThreadTrigger() {
             ? []
             : ([{ id: "panel", label: gt`Open in side panel` }] as const)),
           { id: "main", label: gt`Open in main view` },
+          ...(thread && canOpenSessionBeside(thread)
+            ? ([{ id: "beside", label: gt`Open in split view` }] as const)
+            : []),
         ] as const;
         void api.contextMenu
           .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
           .then(
             (clicked) => {
               if (clicked === "panel" || clicked === "main") open(clicked);
+              else if (clicked === "beside" && thread) openSessionBeside(router, thread);
             },
             () => undefined,
           );

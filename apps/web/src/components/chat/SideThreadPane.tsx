@@ -20,7 +20,8 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { use, useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -47,9 +48,12 @@ import {
 } from "../../threadRoutes";
 import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { readSessionSplit, slotOf } from "../../sessionSplitStore";
 import { useThreadPopout } from "../../threadPopoutStore";
 import { textDirection } from "../../textDirection";
+import { cn } from "../../lib/utils";
 import ChatView from "../ChatView";
+import { PanelTitleActionsContext, PanelTitleShownContext } from "../RightPanelTabs";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -57,6 +61,7 @@ import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import { startThreadDrag } from "./startThreadDrag";
 import { closeThreadFindIn } from "./threadFindStore";
 import {
   projectionToTimingSource,
@@ -67,6 +72,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SubagentPaneHeader(props: {
   readonly title: string;
+  /** Lets the name be dragged into the split view, where the agent is a session of its own. */
+  readonly threadRef?: ScopedThreadRef | undefined;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -74,31 +81,26 @@ export function SubagentPaneHeader(props: {
   readonly onClose?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  return (
-    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
-      {props.onBackToSubagents ? (
-        <SharedTooltipTrigger
-          render={
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              aria-label={gt`Back to subagents`}
-              onClick={props.onBackToSubagents}
-            >
-              <ArrowLeftIcon />
-            </Button>
-          }
-          label={gt`Back to subagents`}
-          side="bottom"
-        />
-      ) : null}
-      {props.leading}
-      <h2
-        className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
-        dir={textDirection(props.title)}
-      >
-        {props.title}
-      </h2>
+  const titleBar = use(PanelTitleActionsContext);
+  const titleShown = use(PanelTitleShownContext);
+  const back = props.onBackToSubagents ? (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          variant="ghost-muted"
+          size="icon-xs"
+          aria-label={gt`Back to subagents`}
+          onClick={props.onBackToSubagents}
+        >
+          <ArrowLeftIcon />
+        </Button>
+      }
+      label={gt`Back to subagents`}
+      side="bottom"
+    />
+  ) : null;
+  const actions = (
+    <>
       {props.trailing}
       {props.onOpenInMainView ? (
         <SharedTooltipTrigger
@@ -116,6 +118,48 @@ export function SubagentPaneHeader(props: {
           side="bottom"
         />
       ) : null}
+    </>
+  );
+  // The pane header already has the title and a close button.
+  if (titleBar && titleShown) {
+    return createPortal(
+      <>
+        {back}
+        {actions}
+      </>,
+      titleBar,
+    );
+  }
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
+      {back}
+      {props.leading}
+      <h2
+        className={cn(
+          "min-w-0 flex-1 truncate text-xs font-medium text-foreground",
+          props.threadRef && "cursor-grab touch-none select-none",
+        )}
+        dir={textDirection(props.title)}
+        onPointerDown={(event) => {
+          const { threadRef, title, onClose } = props;
+          if (!threadRef) return;
+          startThreadDrag(
+            event.nativeEvent,
+            { ...threadRef, title },
+            {
+              from: event.currentTarget,
+              // It moved out of this panel, unless a message box took it.
+              onDropped: () => {
+                const split = readSessionSplit();
+                if (split && slotOf(split, { kind: "server", threadRef })) onClose?.();
+              },
+            },
+          );
+        }}
+      >
+        {props.title}
+      </h2>
+      {actions}
       {props.onClose ? (
         <Button variant="ghost-muted" size="icon-xs" aria-label={gt`Close`} onClick={props.onClose}>
           <XIcon />
@@ -358,6 +402,39 @@ export default function SideThreadPane(props: {
         ? thread.title
         : formatSubagentDisplayTitle(thread.title);
 
+  const tabBar = use(PanelTitleActionsContext);
+  const sideChatActions = (
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-disabled={!canAddToChat || undefined}
+            onClick={addToChat}
+          >
+            <T>Add to chat</T>
+          </Button>
+        }
+        label={
+          canAddToChat
+            ? gt`Adds this side chat to the main thread's next message.`
+            : gt`Available after the first message.`
+        }
+        side="bottom"
+      />
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={gt`Delete side chat`}
+        disabled={!canOperate || shell === null || deleting}
+        onClick={() => void deleteSideChat()}
+      >
+        <Trash2Icon />
+      </Button>
+    </>
+  );
+
   return (
     <div
       data-side-chat-pane={threadId}
@@ -373,38 +450,14 @@ export default function SideThreadPane(props: {
       }}
       className="flex h-full min-h-0 flex-col outline-none"
     >
-      {isSideChat ? (
+      {isSideChat && tabBar ? (
+        createPortal(sideChatActions, tabBar)
+      ) : isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-disabled={!canAddToChat || undefined}
-                onClick={addToChat}
-              >
-                <T>Add to chat</T>
-              </Button>
-            }
-            label={
-              canAddToChat
-                ? gt`Adds this side chat to the main thread's next message.`
-                : gt`Available after the first message.`
-            }
-            side="bottom"
-          />
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Delete side chat`}
-            disabled={!canOperate || shell === null || deleting}
-            onClick={() => void deleteSideChat()}
-          >
-            <Trash2Icon />
-          </Button>
+          {sideChatActions}
           <Button
             variant="ghost"
             size="icon-xs"
@@ -417,6 +470,7 @@ export default function SideThreadPane(props: {
       ) : (
         <SubagentPaneHeader
           title={title}
+          threadRef={threadRef}
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}

@@ -70,6 +70,8 @@ interface ChatHeaderProps {
   originThreadEnvironmentId?: EnvironmentId | undefined;
   originThreadId?: ThreadId | undefined;
   rightPanelOpen: boolean;
+  /** In a tab among other sessions: the project name gives way to the title. */
+  compact?: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -99,6 +101,7 @@ export const ChatHeader = memo(function ChatHeader({
   originThreadEnvironmentId,
   originThreadId,
   rightPanelOpen,
+  compact = false,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -116,6 +119,7 @@ export const ChatHeader = memo(function ChatHeader({
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
+  const parentCollapsed = compact || collapseParentTitle;
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
@@ -323,7 +327,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        compact ? undefined : rightPanelOpen ? "pr-10" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -333,7 +337,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className={compact ? "min-w-3.5 shrink-99999" : "shrink"}>
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
@@ -390,11 +394,11 @@ export const ChatHeader = memo(function ChatHeader({
                 <WorkspaceBreadcrumbText
                   aria-hidden
                   dir={textDirection(originTitle)}
-                  className={collapseParentTitle ? "w-0" : undefined}
+                  className={parentCollapsed ? "w-0" : undefined}
                 >
                   {originTitle}
                 </WorkspaceBreadcrumbText>
-                {collapseParentTitle ? (
+                {parentCollapsed ? (
                   <span aria-hidden data-parent-breadcrumb-ellipsis>
                     ...
                   </span>
@@ -406,7 +410,7 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem current className={cn("min-w-10", !compact && "flex-1")}>
           {renamingTitle !== null ? (
             <input
               autoFocus

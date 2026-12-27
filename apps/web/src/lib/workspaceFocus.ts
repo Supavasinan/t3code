@@ -10,6 +10,8 @@ import {
 } from "./ownerWindow";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+// The sessions beside the focused one have the same areas. Focus moves only within the focused one.
+const OTHER_SESSION_SELECTOR = "[data-session-rest]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
 const DIALOG_SELECTOR =
   '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
@@ -60,6 +62,11 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
     return false;
   return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
 }
+
+const visibleAreas = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
+    (area) => !area.closest(OTHER_SESSION_SELECTOR) && isWorkspaceElementVisible(area),
+  );
 
 function scrollingAncestors(target: HTMLElement) {
   const scrollers: HTMLElement[] = [];
@@ -229,9 +236,7 @@ export function createWorkspaceFocusController(doc: Document) {
     return false;
   };
   const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
-    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
-      isWorkspaceElementVisible,
-    );
+    const areas = visibleAreas(doc);
     const area =
       name === "content"
         ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
@@ -299,9 +304,9 @@ export function createWorkspaceFocusController(doc: Document) {
       const outer = area.parentElement?.closest<HTMLElement>(AREA_SELECTOR);
       return outer ? place(outer) : order(area);
     };
-    const areas = Array.from((appModal ?? doc).querySelectorAll<HTMLElement>(AREA_SELECTOR))
-      .filter(isWorkspaceElementVisible)
-      .sort((left, right) => place(left) - place(right) || order(left) - order(right));
+    const areas = visibleAreas(appModal ?? doc).sort(
+      (left, right) => place(left) - place(right) || order(left) - order(right),
+    );
     if (areas.length === 0) return false;
     const activeArea = doc.activeElement?.closest<HTMLElement>(AREA_SELECTOR);
     const currentId = fromArea ?? activeArea?.dataset.workspaceArea ?? lastArea;
@@ -332,7 +337,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
     const pane = lost.closest("[data-side-chat-pane]");
-    const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
+    const inSameChat = (element: Element) =>
+      element.closest("[data-side-chat-pane]") === pane && !element.closest(OTHER_SESSION_SELECTOR);
     const label = lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];

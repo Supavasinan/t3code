@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -10,21 +10,48 @@ import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@t3tools/contracts/threadPullRequest";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense, useState } from "react";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { Maximize2Icon, MinusIcon, XIcon } from "lucide-react";
+import { type CSSProperties, lazy, Suspense, use, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+import {
+  closePane,
+  expandPane,
+  FloatingPaneResizer,
+  minimizePane,
+  PaneDividers,
+  PaneHeader,
+  useFloatingSize,
+} from "./PaneControls";
+import {
+  CHAT_PANE,
+  defaultLayout,
+  fitLayout,
+  type FloatingPanes,
+  hasPane,
+  layOutPanes,
+  type PaneCorner,
+  type PaneNode,
+  withRatio,
+} from "./paneLayout";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { lazyPanel } from "../../lib/lazyPanel";
+import { observeResize } from "../../lib/observeResize";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { cn } from "../../lib/utils";
+import { setActivePreviewTab, useThreadPreviewState } from "../../previewStateStore";
 import {
   type FileTabMode,
+  focusRightPanelPane,
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { useQuietThreadShellSelector } from "../../state/entities";
+import { Button } from "../ui/button";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -34,6 +61,12 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import {
+  PanelTitleActionsContext,
+  PanelTitleShownContext,
+  selectSideChatTabTitle,
+  surfaceTitle,
+} from "../RightPanelTabs";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
@@ -115,12 +148,175 @@ type FilePanelSurface = Extract<RightPanelSurface, { kind: "files" | "file" }>;
 const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
   surface.kind === "file" && surface.attachment !== undefined;
 
+interface SplitViewProps extends RightPanelSurfaceContentProps {
+  readonly paneIds: ReadonlyArray<string> | undefined;
+  readonly terminalLabelsById: ReadonlyMap<string, string>;
+  /** Where the user put the panes, if they moved any. */
+  readonly layout: PaneNode | undefined;
+  readonly floating: FloatingPanes | undefined;
+  /** Panes can leave the panel: false in a sheet, a pop-out or a maximized panel. */
+  readonly canArrange: boolean;
+  /** The panes share the whole workspace with the chat, instead of the panel beside it. */
+  readonly free: boolean;
+}
+
+/** The panel width from which panes go side by side. */
+const WIDE_PANEL_PX = 768;
+
+/** The selected tab, or a split view's tabs, each a pane placed by the layout. */
+export function RightPanelSurfaceContent(props: SplitViewProps) {
+  const { surface, surfaces, threadRef, free, floating } = props;
+  const [wide, setWide] = useState(false);
+  const measureWidth = (element: HTMLDivElement) =>
+    observeResize(element, (entries) => {
+      const width = entries.at(-1)?.contentRect.width ?? 0;
+      if (width > 0) setWide(width >= WIDE_PANEL_PX);
+    });
+  if (surface === null) return <SurfacePane {...props} />;
+  const shown = (props.paneIds ?? []).flatMap(
+    (id) => surfaces.find((entry) => entry.id === id) ?? [],
+  );
+  const split = shown.length > 1 && shown.includes(surface);
+  const panes = split ? shown : [surface];
+  const ids = panes.map(({ id }) => id);
+  const layout =
+    props.layout === undefined
+      ? defaultLayout(ids, wide)!
+      : free
+        ? props.layout
+        : fitLayout(props.layout, ids, wide)!;
+  const { dividers, variables, styleOf } = layOutPanes(layout, free ? floating : undefined);
+  return (
+    <div
+      ref={measureWidth}
+      className={cn("flex min-h-0 flex-1 flex-col", !free && "relative")}
+      // The panel starts below the title bar, so its panes leave no room for one.
+      style={free ? undefined : ({ ...variables, "--pane-top": "0px" } as CSSProperties)}
+      data-pane-wide={wide ? "" : undefined}
+    >
+      {panes.map((pane) => (
+        <Pane
+          {...props}
+          // One tab shown alone keeps its pane, and the documents behind it, as the tab changes.
+          key={split ? pane.id : "single"}
+          pane={pane}
+          split={split}
+          corner={free ? floating?.[pane.id] : undefined}
+          style={styleOf(pane.id)}
+        />
+      ))}
+      {/* With the chat's place unknown here, a new ratio would drop it from the layout. */}
+      {free || !hasPane(props.layout, CHAT_PANE) ? (
+        <PaneDividers
+          dividers={dividers}
+          onRatio={(path, ratio) =>
+            useRightPanelStore
+              .getState()
+              .setPaneLayout(threadRef, withRatio(layout, path, ratio), floating)
+          }
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function Pane({
+  pane,
+  split,
+  corner,
+  style,
+  ...props
+}: SplitViewProps & {
+  readonly pane: RightPanelSurface;
+  readonly split: boolean;
+  readonly corner: PaneCorner | undefined;
+  readonly style: CSSProperties | undefined;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { threadRef } = props;
+  const { sessions } = useThreadPreviewState(threadRef);
+  const float = useFloatingSize();
+  const tabBar = use(PanelTitleActionsContext);
+  const [titleActions, setTitleActions] = useState<HTMLElement | null>(null);
+  const threadTitle = useQuietThreadShellSelector(
+    pane.kind === "thread" ? scopeThreadRef(props.environmentId, pane.threadId) : null,
+    selectSideChatTabTitle,
+  );
+  const title = threadTitle ?? surfaceTitle(pane, sessions, props.terminalLabelsById, messages);
+  const headed = split || props.free;
+  const focused = pane.id === props.surface?.id;
+  const focusPane = () => {
+    if (!focusRightPanelPane(threadRef, pane.id)) return;
+    if (pane.kind === "preview" && pane.resourceId) setActivePreviewTab(threadRef, pane.resourceId);
+  };
+  return (
+    <section
+      {...(headed
+        ? { "aria-label": title, "data-right-panel-pane": focused ? "focused" : "" }
+        : undefined)}
+      data-pane-id={pane.id}
+      data-pane-floating={corner}
+      className={cn(
+        "absolute flex min-h-0 min-w-0 flex-col bg-background",
+        corner && "z-10 rounded-lg border border-border p-1 shadow-lg",
+      )}
+      style={corner ? { ...float.style, ...style } : style}
+      onPointerDownCapture={focusPane}
+      onFocusCapture={focusPane}
+    >
+      {headed ? (
+        <PaneHeader threadRef={threadRef} paneId={pane.id} title={title} focused={focused}>
+          <div ref={setTitleActions} className="flex shrink-0 items-center gap-1 empty:hidden" />
+          {!props.canArrange ? null : corner ? (
+            <Button
+              aria-label={gt`Expand ${{ title }}`}
+              size="icon-xs"
+              variant="ghost-muted"
+              onClick={() => expandPane(threadRef, pane.id)}
+            >
+              <Maximize2Icon className="size-3" />
+            </Button>
+          ) : (
+            <Button
+              aria-label={gt`Minimize ${{ title }}`}
+              size="icon-xs"
+              variant="ghost-muted"
+              onClick={(event) => minimizePane(threadRef, pane.id, event.currentTarget)}
+            >
+              <MinusIcon className="size-3" />
+            </Button>
+          )}
+          <Button
+            aria-label={split ? gt`Remove ${{ title }} from split view` : gt`Hide ${{ title }}`}
+            size="icon-xs"
+            variant="ghost-muted"
+            onClick={() => closePane(threadRef, pane.id)}
+          >
+            <XIcon className="size-3" />
+          </Button>
+        </PaneHeader>
+      ) : null}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <PanelTitleActionsContext value={headed ? titleActions : tabBar}>
+          <PanelTitleShownContext value={headed}>
+            <SurfacePane {...props} surface={pane} surfaces={split ? [pane] : props.surfaces} />
+          </PanelTitleShownContext>
+        </PanelTitleActionsContext>
+      </div>
+      {corner ? (
+        <FloatingPaneResizer corner={corner} size={float.size} setSize={float.setSize} />
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * The selected tab's content, and behind it the file panels of recently selected Office
  * documents. Their viewer parses and lays out the whole file, so a document that unmounted on
  * every tab switch would start over each time the reader came back to it.
  */
-export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+function SurfacePane(props: RightPanelSurfaceContentProps) {
   const { surface, files } = props;
   const scope = scopedThreadKey(props.threadRef);
   const [kept, setKept] = useState<{ scope: string; ids: ReadonlyArray<string> }>({
@@ -262,6 +458,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             tabId={surface.resourceId}
             configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
+            focused={props.activeSurfaceId === surface.id}
             onSendAnnotation={props.onSendAnnotation}
           />
         </Suspense>

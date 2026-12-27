@@ -186,6 +186,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     <ThreadDetailsSection
       headingId="thread-details-servers-heading"
       title={gt({ context: "thread details section: running dev servers" })`Servers`}
+      showHeading={false}
     >
       <ul className="m-0 list-none p-0">
         {servers.slice(0, visibleCount).map((server, index) => {
@@ -207,7 +208,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       size="sm"
                       variant="ghost"
                       part="row"
-                      multiline
                       disabled={!canOpen}
                       onClick={(event) => void open(server, event)}
                       onAuxClick={(event) => void open(server, event)}
@@ -215,36 +215,36 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                   }
                 >
                   <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  {/* The end padding keeps text clear of the stop button. */}
+                  <span className="shrink-0">localhost:{server.port}</span>
                   <span
                     className={cn(
-                      "flex min-w-0 flex-1 flex-col gap-0.5",
-                      actionCount === 1 && "pe-6",
-                      actionCount === 2 && "pe-12",
+                      "ms-auto min-w-0 truncate text-2xs font-normal text-muted-foreground",
+                      // The buttons take this place on hover. A forward keeps its own in view.
+                      forward
+                        ? actionCount === 2
+                          ? "pe-12"
+                          : "pe-6"
+                        : actionCount > 0 &&
+                            "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0",
                     )}
                   >
-                    <span className="truncate text-sm font-medium leading-4 text-foreground/85">
-                      localhost:{server.port}
-                    </span>
-                    <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
-                      {[
-                        // First, so the narrow panel truncates the less useful parts.
-                        forward
-                          ? gt({
-                              context: "a remote dev server reachable on this machine's port",
-                            })`Forwarded to :${{ port: forward.localPort }}`
-                          : null,
-                        server.terminal === null
-                          ? gt({ context: "who started a dev server" })`Agent`
-                          : gt({ context: "who started a dev server" })`Terminal`,
-                        server.processName,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
+                    {[
+                      // First, so the narrow panel truncates the less useful parts.
+                      forward
+                        ? gt({
+                            context: "a remote dev server reachable on this machine's port",
+                          })`Forwarded to :${{ port: forward.localPort }}`
+                        : null,
+                      server.processName,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </TooltipTrigger>
                 <TooltipPopup side="left">
+                  {server.terminal === null
+                    ? gt`Started by the agent.`
+                    : gt`Started from a terminal.`}{" "}
                   <T>
                     Open in the browser panel. <Var>{externalClickLabel}</Var> for your browser.
                   </T>

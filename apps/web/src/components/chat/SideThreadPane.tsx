@@ -48,10 +48,12 @@ import {
 } from "../../threadRoutes";
 import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { readSessionSplit, slotOf } from "../../sessionSplitStore";
 import { useThreadPopout } from "../../threadPopoutStore";
 import { textDirection } from "../../textDirection";
+import { cn } from "../../lib/utils";
 import ChatView from "../ChatView";
-import { PanelTitleActionsContext } from "../RightPanelTabs";
+import { PanelTitleActionsContext, PanelTitleShownContext } from "../RightPanelTabs";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -59,6 +61,7 @@ import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import { startThreadDrag } from "./startThreadDrag";
 import { closeThreadFindIn } from "./threadFindStore";
 import {
   projectionToTimingSource,
@@ -69,6 +72,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SubagentPaneHeader(props: {
   readonly title: string;
+  /** Lets the name be dragged into the split view, where the agent is a session of its own. */
+  readonly threadRef?: ScopedThreadRef | undefined;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -76,7 +81,8 @@ export function SubagentPaneHeader(props: {
   readonly onClose?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const tabBar = use(PanelTitleActionsContext);
+  const titleBar = use(PanelTitleActionsContext);
+  const titleShown = use(PanelTitleShownContext);
   const back = props.onBackToSubagents ? (
     <SharedTooltipTrigger
       render={
@@ -114,14 +120,14 @@ export function SubagentPaneHeader(props: {
       ) : null}
     </>
   );
-  // The tab already has the icon, the title and a close button.
-  if (tabBar) {
+  // The pane header already has the title and a close button.
+  if (titleBar && titleShown) {
     return createPortal(
       <>
         {back}
         {actions}
       </>,
-      tabBar,
+      titleBar,
     );
   }
   return (
@@ -129,8 +135,27 @@ export function SubagentPaneHeader(props: {
       {back}
       {props.leading}
       <h2
-        className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+        className={cn(
+          "min-w-0 flex-1 truncate text-xs font-medium text-foreground",
+          props.threadRef && "cursor-grab touch-none select-none",
+        )}
         dir={textDirection(props.title)}
+        onPointerDown={(event) => {
+          const { threadRef, title, onClose } = props;
+          if (!threadRef) return;
+          startThreadDrag(
+            event.nativeEvent,
+            { ...threadRef, title },
+            {
+              from: event.currentTarget,
+              // It moved out of this panel, unless a message box took it.
+              onDropped: () => {
+                const split = readSessionSplit();
+                if (split && slotOf(split, { kind: "server", threadRef })) onClose?.();
+              },
+            },
+          );
+        }}
       >
         {props.title}
       </h2>
@@ -445,6 +470,7 @@ export default function SideThreadPane(props: {
       ) : (
         <SubagentPaneHeader
           title={title}
+          threadRef={threadRef}
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}

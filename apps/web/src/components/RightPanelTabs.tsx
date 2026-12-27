@@ -1306,8 +1306,16 @@ function RightPanelTab(
   );
 }
 
-/** Where the open tab puts its actions when the tab bar is also its title bar. */
+/** Where the open tab puts its actions when the tab bar or a pane header is also its title bar. */
 export const PanelTitleActionsContext = createContext<HTMLElement | null>(null);
+/** Whether that bar always names the open tab. A crowded tab bar can scroll the name away. */
+export const PanelTitleShownContext = createContext(false);
+
+function revealActiveTab(list: HTMLElement | null) {
+  list
+    ?.querySelector<HTMLElement>("[data-active-tab='true']")
+    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
@@ -1717,8 +1725,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the active tab DOM node into view after it changes or the tab strip starts overflowing
   useEffect(() => {
     if (!props.activeSurfaceId || !tabScrollState.hasOverflow) return;
-    const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
-    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    revealActiveTab(tabListRef.current);
   }, [props.activeSurfaceId, tabScrollState.hasOverflow]);
 
   const attachTabStrip = (strip: HTMLDivElement | null) => {
@@ -1744,9 +1751,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     };
 
     const content = viewport.firstElementChild;
+    let stripWidth = strip.clientWidth;
     const stopObserving = observeResize(
       content ? [strip, viewport, content] : [strip, viewport],
-      update,
+      () => {
+        update();
+        if (strip.clientWidth === stripWidth) return;
+        // A session that gets narrower must not leave its open tab outside the strip.
+        stripWidth = strip.clientWidth;
+        revealActiveTab(list);
+      },
     );
     viewport.addEventListener("scroll", update, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: false });

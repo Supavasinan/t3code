@@ -164,7 +164,7 @@ function ThreadLineageRowList(props: {
         <button
           type="button"
           onClick={showMore}
-          className={`flex h-8 w-full cursor-pointer items-center rounded-lg ${THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS} text-sm font-medium text-muted-foreground/70 hover:bg-black/[0.055] hover:text-foreground/80 dark:hover:bg-white/[0.075]`}
+          className={`flex h-7 w-full cursor-pointer items-center rounded-lg pointer-coarse:h-8 ${THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS} text-sm font-medium text-muted-foreground/70 hover:bg-black/[0.055] hover:text-foreground/80 dark:hover:bg-white/[0.075]`}
         >
           <PlusIcon aria-hidden className="size-4 shrink-0" />
           <T>
@@ -368,7 +368,7 @@ function RemoteSubagentRow(props: {
   const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
   const trigger = useSideThreadTrigger();
   return (
-    <li className="group relative flex h-8 items-center rounded-lg">
+    <li className="group relative flex h-7 items-center rounded-lg pointer-coarse:h-8">
       <Tooltip>
         <TooltipTrigger
           delay={200}
@@ -377,7 +377,12 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              {...(opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : {})}
+              {...(opener
+                ? trigger(opener.open, {
+                    panel: opener.mode === "linked",
+                    thread: opener.mode === "direct" ? { ...childRef, title } : undefined,
+                  })
+                : {})}
             />
           }
         >
@@ -491,7 +496,7 @@ function DelegatedFromRow(props: {
     }
   };
   return (
-    <li className="group relative flex h-8 items-center rounded-lg">
+    <li className="group relative flex h-7 items-center rounded-lg pointer-coarse:h-8">
       <Tooltip>
         <TooltipTrigger
           delay={200}
@@ -1009,7 +1014,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
     const openProps =
       isSideChat || (isSubagent && !isParent)
-        ? trigger((intent) => openSideThreadRow(threadId, intent))
+        ? trigger((intent) => openSideThreadRow(threadId, intent), {
+            thread: { ...scopeThreadRef(props.environmentId, threadId), title: threadTitle },
+          })
         : { onClick: () => openThread(threadId) };
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (
@@ -1104,6 +1111,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           providers={providers}
           providerEntries={providerEntries}
           driver={providerDriver}
+          environmentId={props.environmentId}
           onOpenThread={(memberThreadId, intent) =>
             openSideThreadRow(memberThreadId as ThreadId, intent)
           }
@@ -1115,7 +1123,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       );
     }
     return (
-      <li key={threadId} className="group relative flex h-8 items-center rounded-lg">
+      <li
+        key={threadId}
+        className="group relative flex h-7 items-center rounded-lg pointer-coarse:h-8"
+      >
         {isMergeTarget ? (
           <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
             <Tooltip>
@@ -1218,8 +1229,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           headingId="thread-details-lineage-heading"
           title={
             runningCount > 0
-              ? gt`Lineage · ${{ runningCount }} running`
-              : gt({ context: "thread details section: parent and child agents" })`Lineage`
+              ? gt`Agents · ${{ runningCount }} running`
+              : gt({ context: "thread details section: parent and child agents" })`Agents`
           }
           // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={

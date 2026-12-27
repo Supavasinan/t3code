@@ -10,7 +10,12 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
 import { SessionPaneContext } from "./chat/SessionPane";
 import { SubagentPaneHeader } from "./chat/SideThreadPane";
-import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
+import {
+  PanelTitleActionsContext,
+  PanelTitleShownContext,
+  RightPanelTabs,
+  type RightPanelTabsProps,
+} from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
@@ -345,27 +350,48 @@ it("splits the panel from its button and from a tab's menu", async () => {
   await expect.element(splitButton).not.toBeInTheDocument();
 });
 
-it("puts the open tab's title row into the tab bar of a narrow session", async () => {
-  const onOpenInMainView = vi.fn();
-  const view = (narrow: boolean, overrides?: Partial<RightPanelTabsProps>) => (
-    <SessionPaneContext value={{ id: "1", focused: true, expanded: false, narrow }}>
-      {panel(DIFF_SURFACE, undefined, {
-        children: <SubagentPaneHeader title="Review" onOpenInMainView={onOpenInMainView} />,
-        ...overrides,
-      })}
-    </SessionPaneContext>
+it("keeps an agent's name and its open tab in view in a narrow session", async () => {
+  const agents = Array.from({ length: 5 }, (_, index): RightPanelSurface => ({
+    id: `browser:tab-${index}`,
+    kind: "preview",
+    resourceId: `tab-${index}`,
+  }));
+  await using screen = await render(
+    <div style={{ width: 900 }} data-testid="session">
+      <SessionPaneContext value={{ id: "1", focused: true, expanded: false, narrow: true }}>
+        {panel(agents[4]!, agents, { children: <SubagentPaneHeader title="Review" /> })}
+      </SessionPaneContext>
+    </div>,
   );
-  await using screen = await render(view(true));
-  const open = screen.getByRole("button", { name: "Open in main view" });
-  await userEvent.click(open);
-  expect(onOpenInMainView).toHaveBeenCalledOnce();
-  expect(open.element().closest("[data-right-panel-tabbar]")).not.toBeNull();
-  await expect.element(screen.getByRole("heading", { name: "Review" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Review" })).toBeVisible();
 
-  // Two tabs together have a title row each, and a wide session has room for one.
-  for (const other of [view(true, { paneIds: ["diff", "browser:tab-1"] }), view(false)]) {
-    await screen.rerender(other);
-    await expect.element(screen.getByRole("heading", { name: "Review" })).toBeVisible();
-    expect(open.element().closest("[data-right-panel-tabbar]")).toBeNull();
-  }
+  const strip = screen.container.querySelector("[data-right-panel-tab-list]")!;
+  const tab = screen.container.querySelector("[data-active-tab='true']")!;
+  screen.getByTestId("session").element().setAttribute("style", "width: 340px");
+  await vi.waitFor(() => {
+    const viewport = strip
+      .querySelector("[data-slot=scroll-area-viewport]")!
+      .getBoundingClientRect();
+    const open = tab.getBoundingClientRect();
+    expect(viewport.width).toBeLessThan(340);
+    expect(open.right).toBeLessThanOrEqual(viewport.right + 1);
+  });
+});
+
+it("moves an agent's actions into a bar that already names it", async () => {
+  const bar = document.createElement("div");
+  document.body.append(bar);
+  using _bar = { [Symbol.dispose]: () => bar.remove() };
+  const onOpenInMainView = vi.fn();
+  await using screen = await render(
+    <PanelTitleActionsContext value={bar}>
+      <PanelTitleShownContext value>
+        <SubagentPaneHeader title="Review" onOpenInMainView={onOpenInMainView} />
+      </PanelTitleShownContext>
+    </PanelTitleActionsContext>,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Open in main view" }));
+  expect(onOpenInMainView).toHaveBeenCalledOnce();
+  expect(bar.querySelector("button")).not.toBeNull();
+  await expect.element(screen.getByRole("heading", { name: "Review" })).not.toBeInTheDocument();
 });

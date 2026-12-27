@@ -61,7 +61,12 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { PanelTitleActionsContext, selectSideChatTabTitle, surfaceTitle } from "../RightPanelTabs";
+import {
+  PanelTitleActionsContext,
+  PanelTitleShownContext,
+  selectSideChatTabTitle,
+  surfaceTitle,
+} from "../RightPanelTabs";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
@@ -294,7 +299,9 @@ function Pane({
       ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <PanelTitleActionsContext value={headed ? titleActions : tabBar}>
-          <SurfacePane {...props} surface={pane} surfaces={split ? [pane] : props.surfaces} />
+          <PanelTitleShownContext value={headed}>
+            <SurfacePane {...props} surface={pane} surfaces={split ? [pane] : props.surfaces} />
+          </PanelTitleShownContext>
         </PanelTitleActionsContext>
       </div>
       {corner ? (

@@ -90,7 +90,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       )
     : null;
   return (
-    <li data-testid="sidebar-project-folder" className="relative mt-2 list-none first:mt-0">
+    <li
+      data-testid="sidebar-project-folder"
+      className="group/folder relative mt-2 list-none first:mt-0"
+    >
       <button
         type="button"
         data-sidebar-row={rowId}
@@ -171,22 +174,26 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
           </span>
         ) : null}
-        {collapsed && hasHiddenThreads ? (
-          <span className="shrink-0 text-xs tabular-nums text-sidebar-muted-foreground">
-            {hiddenThreads.length}
-          </span>
-        ) : null}
-        {/* Room for the new-thread button, which sits over the row. */}
-        <span className="w-4 shrink-0" />
+        {/* The new-thread button takes this place on hover, and stays beside it on touch. */}
+        <span
+          className={cn(
+            "min-w-4 shrink-0 text-end text-xs text-sidebar-muted-foreground tabular-nums transition-opacity pointer-coarse:me-5",
+            "group-any-hover/folder:opacity-0 group-has-focus-visible/folder:opacity-0 pointer-coarse:opacity-100!",
+          )}
+        >
+          {collapsed && hasHiddenThreads ? hiddenThreads.length : null}
+        </span>
         <ChevronDownIcon
           aria-hidden
           className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && "-rotate-90",
+            "size-3 shrink-0 text-sidebar-muted-foreground transition",
+            collapsed
+              ? "-rotate-90"
+              : "opacity-0 group-any-hover/folder:opacity-100 group-has-focus-visible/folder:opacity-100 pointer-coarse:opacity-100",
           )}
         />
       </button>
-      <span className="absolute inset-y-0 right-6 flex items-center">
+      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 transition-opacity group-any-hover/folder:opacity-100 group-has-focus-visible/folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger
           render={
             <Button

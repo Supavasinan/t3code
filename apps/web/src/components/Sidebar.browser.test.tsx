@@ -1704,13 +1704,14 @@ describe("sidebar project folders", () => {
       routeDraftId: null,
       routeThreadRef: null,
     });
-    await using screen = await render(
-      <SidebarProvider>
+    const sidebar = (rows: string) => (
+      <SidebarProvider key={rows}>
         <div className="flex w-64 min-w-0 flex-col overflow-hidden">
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </div>
-      </SidebarProvider>,
+      </SidebarProvider>
     );
+    await using screen = await render(sidebar("multiline"));
 
     const row = screen.getByRole("button", { name: /^A title long enough.*Working/ });
     await expect.element(row).toBeVisible();
@@ -1720,7 +1721,22 @@ describe("sidebar project folders", () => {
     expect(row.element().textContent).toContain("1h 20m");
     await expect.element(row.getByText("devbox")).toBeVisible();
 
+    // The status stands left of the title, under the folder's icon.
     const folder = screen.getByRole("button", { name: "web", exact: true });
+    const left = (element: Element) => element.getBoundingClientRect().left;
+    const expectStatusLeftOfTitle = () => {
+      const name = left(folder.getByText("web").element());
+      expect(left(row.element().querySelector("svg")!)).toBeLessThan(name);
+      expect(left(row.getByText(/^A title long enough/).element())).toBeCloseTo(name, 0);
+    };
+    expectStatusLeftOfTitle();
+
+    __setClientSettingsForTests({ ...getClientSettings(), boringSidebarMultilineRows: false });
+    await screen.rerender(sidebar("one-line"));
+    await expect.element(row.getByText("devbox")).not.toBeInTheDocument();
+    expect(row.element().textContent).toContain("1h 20m");
+    expectStatusLeftOfTitle();
+
     await screen.getByRole("button", { name: "New thread in web" }).click();
     expect(startThread).toHaveBeenCalledOnce();
     await expect.element(folder).toHaveAttribute("aria-expanded", "true");
